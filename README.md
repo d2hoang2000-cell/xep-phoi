@@ -1,60 +1,65 @@
-<h1 align="center">🧩 Xếp Phôi Tự Động & Xuất DXF SolidWorks</h1>
+<h1 align="center">🧩 Xếp Phôi Đơn Giản (Auto Nesting 2D)</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/C%23-.NET%20Framework%204.x-512BD4?style=for-the-badge" alt="C# .NET Framework 4.x" />
   <img src="https://img.shields.io/badge/UI-WinForms-0078D4?style=for-the-badge" alt="WinForms" />
-  <img src="https://img.shields.io/badge/SolidWorks-VBA%20Macro-E31837?style=for-the-badge" alt="SolidWorks VBA Macro" />
-  <img src="https://img.shields.io/badge/CAD-DXF%20R12%20%26%20CADian%20LISP-2EA44F?style=for-the-badge" alt="DXF R12 and CADian LISP" />
+  <img src="https://img.shields.io/badge/CAD-DXF%20R12%20%2F%20DWG-2EA44F?style=for-the-badge" alt="DXF R12 and DWG" />
+  <img src="https://img.shields.io/badge/Nesting-True--Shape%202D-7B61FF?style=for-the-badge" alt="True-Shape 2D Nesting" />
   <img src="https://img.shields.io/badge/Portable-Single%20EXE-FF8C00?style=for-the-badge" alt="Portable Single EXE" />
 </p>
 
 <p align="center">
   <a href="#-tổng-quan">🎯 Tổng quan</a> •
-  <a href="#-quy-trình-làm-việc-khép-kín">🔄 Quy trình</a> •
+  <a href="#-quy-trình-sử-dụng">🔄 Quy trình sử dụng</a> •
   <a href="#-tính-năng-nổi-bật">✨ Tính năng</a> •
   <a href="#-phím-tắt--thao-tác-trên-sơ-đồ-2d">🖱️ Thao tác & Phím tắt</a> •
   <a href="#-cấu-trúc-mã-nguồn">📁 Cấu trúc</a> •
-  <a href="#-cài-đặt--biên-dịch">⚡ Cài đặt & Biên dịch</a>
+  <a href="#-cài-đặt--biên-dịch">⚡ Biên dịch</a>
 </p>
 
 ---
 
 ## 🎯 Tổng quan
 
-Bộ giải pháp tự động hóa từ **SolidWorks → CADian → Xếp Phôi (`XepPhoi.exe`)** giúp xuất toàn bộ chi tiết kim loại tấm ra DXF, gộp bản vẽ tổng theo từng nhóm vật liệu/độ dày, và tính nhanh **một bộ (hoặc nhiều bộ) chi tiết cần bao nhiêu tấm phôi** trên sơ đồ 2D True-Shape trực quan.
+**Xếp Phôi Đơn Giản (`XepPhoi.exe`)** là phần mềm Windows Desktop độc lập giúp xếp phôi tấm kim loại tự động (Auto Nesting 2D True-Shape) và hiển thị trực quan **một bộ (hoặc nhiều bộ) chi tiết cần dùng bao nhiêu tấm phôi theo từng Vật liệu + Độ dày**.
 
 > [!NOTE]
-> `XepPhoi.exe` được biên dịch thành **1 file `.exe` độc lập duy nhất** (đã nhúng sẵn icon `xep_phoi.ico`), chạy trực tiếp trên Windows 7/10/11 không cần cài đặt. Có thể copy riêng `XepPhoi.exe` sang máy khác hoặc mở song song nhiều cửa sổ cùng lúc.
+> Phần mềm được đóng gói thành **1 file `XepPhoi.exe` duy nhất** (đã nhúng sẵn icon `xep_phoi.ico`), chạy trực tiếp trên Windows 7/10/11 không cần cài đặt. Có thể copy riêng file `XepPhoi.exe` sang máy khác hoặc mở song song nhiều cửa sổ cùng lúc.
 
 ---
 
-## 🔄 Quy trình làm việc khép kín
+## 🔄 Quy trình sử dụng
 
 ```mermaid
 flowchart LR
-    SW["SolidWorks Assembly / Part"] -->|"Chạy 1 lệnh Macro_Duc"| DXF["Xuất CAD\\Vật liệu Độ dày\\*.dxf"]
-    SW -->|"Đếm SL (Assembly × Cut-List)"| CSV["Ghi CAD\\xep_phoi_list.csv"]
-    DXF -->|"Tự gọi AutoLISP"| CAD["CADian gộp *_TOTAL.dwg"]
-    CSV -->|"Hỏi Yes/No mở ngay"| XP["XepPhoi.exe tự nạp bảng"]
-    XP -->|"Xếp phôi True-Shape"| OUT["Đếm số tấm + Xuất sơ đồ DXF R12"]
+    IN["Nạp DXF / DWG / CSV / Nhập tay"] -->|"Chỉnh Vật liệu, Độ dày, SL"| TBL["Kiểm tra bảng & Xem chi tiết"]
+    TBL -->|"Chọn khổ phôi, Mạch cắt, Số bộ"| NEST["Bấm XẾP PHÔI & ĐẾM TẤM"]
+    NEST -->|"True-Shape + Xoay 180°"| VIEW["Xem tổng tấm & chỉnh tay / Đo (M)"]
+    VIEW -->|"Lưu tỉ lệ 1:1"| EXP["Xuất sơ đồ DXF (R12)"]
 ```
 
 ---
 
 ## ✨ Tính năng nổi bật
 
-### 1. Phần mềm Xếp Phôi (`XepPhoi.exe`)
-- **Nạp dữ liệu đa dạng:** Kéo thả hoặc chọn file **`.dxf`**, **`.dwg`**, **danh sách `xep_phoi_list.csv`**, **cả thư mục `CAD\`**, hoặc **`+ Nhập tay`** hình chữ nhật.
-- **Chỉnh sửa bảng nhanh như Excel:** Bôi đen nhiều ô cùng cột (`Vật liệu`, `Dày (mm)`, `SL`) gõ giá trị mới nhấn **Enter** để áp dụng hàng loạt; hỗ trợ **`Ctrl + C` / `Ctrl + V`** và **`Ctrl + Z` / `Ctrl + Y`**.
-- **Nhóm theo Vật liệu + Độ dày:** Tự phân cụm `SS400 2mm`, `5052-H32 1.5mm`... và có chế độ **`Xem chi tiết`** trước khi xếp.
-- **Tối ưu xếp phôi True-Shape:**
-  - 3 khổ chuẩn (`1220 x 2500`, `1250 x 2500`, `1500 x 3000`), **`+ Thêm khổ`** tùy chỉnh, **`Xóa khổ`**, tick nhiều khổ để tự phối hợp chọn khổ lợi tôn nhất.
-  - Ghép cặp xoay **`180°`** úp vào nhau (quét 4 hướng `+X/-X/+Y/-Y`), thử đa thứ tự MaxRects, chèn khe hở & lỗ rỗng chi tiết lớn, chạy luồng nền không treo giao diện.
-- **Xuất DXF chuẩn R12 (`AC1009`):** Tỉ lệ `1:1` (mm), giữ tiêu đề từng tấm `TAM #...`, tự hỏi xác nhận nếu trùng file.
-
-### 2. Macro SolidWorks (`XUAT DXF CAD\`)
-- Tự xuất chi tiết kim loại tấm ra `.dxf` theo `CAD\<Vật liệu> <Độ dày>\<TênFile>.dxf`, chống ghi đè multi-body, hỏi xác nhận nếu trùng file `.dxf`/`.dwg` cũ hoặc trùng `*_TOTAL.dwg` (*Yes* ghi đè / *No* lưu `_TOTAL_2`, `_TOTAL_3`... / *Cancel* hủy).
-- Tự gọi CADian gộp bản vẽ tổng tỉ lệ `1:1` và tạo `CAD\xep_phoi_list.csv` kèm hộp thoại hỏi mở ngay **`XepPhoi.exe`**.
+- **Nạp chi tiết linh hoạt:**
+  - Kéo thả trực tiếp hoặc chọn file **`.dxf`**, **`.dwg`**, **danh sách `.csv`**, hoặc **cả thư mục** chứa bản vẽ.
+  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`) và tự nhận diện **lỗ cắt bên trong**.
+  - Nút **`+ Nhập tay`**: thêm nhanh chi tiết hình chữ nhật khi chưa có file CAD.
+  - File `.dwg` được chuyển đổi tự động qua **CADian / AutoCAD / ZWCAD đang mở**, **CADian (`Icad.exe`)**, hoặc **ODA File Converter**.
+- **Chỉnh sửa bảng nhanh như Excel:**
+  - Sửa trực tiếp `Tên chi tiết`, `Vật liệu`, `Dày (mm)`, `SL` (và `Dài`/`Rộng` cho chi tiết nhập tay).
+  - Bôi đen nhiều ô cùng cột (`Vật liệu`, `Dày (mm)`, `SL`) rồi gõ giá trị mới nhấn **Enter** để áp dụng hàng loạt.
+  - Hỗ trợ **`Ctrl + C` / `Ctrl + V`** sao chép/dán giữa các ô và **`Ctrl + Z` / `Ctrl + Y`** hoàn tác/làm lại.
+- **Phân nhóm & Xem trước chi tiết:**
+  - Tự động nhóm theo cấu trúc **`<Vật liệu> <Độ dày>mm`** (ví dụ `SS400 2mm`, `5052-H32 1.5mm`).
+  - Nút **`Xem chi tiết` / `Xem sơ đồ phôi`** để xem trước hình dạng và kích thước từng chi tiết theo từng nhóm trước khi xếp.
+- **Thuật toán xếp phôi True-Shape tối ưu:**
+  - 3 khổ tiêu chuẩn mặc định (`1220 x 2500`, `1250 x 2500`, `1500 x 3000`); hỗ trợ **`+ Thêm khổ`** tùy chỉnh, **`Xóa khổ`** (`Delete`), và **tick chọn nhiều khổ** để phần mềm tự phối hợp chọn khổ lợi tôn nhất.
+  - Tùy chỉnh **Mạch cắt (mm)**, **Lề bìa (mm)**, **Số bộ (`×SL`)** và **Bước xoay** (`90°`, `45°`, `15°`, `5°`).
+  - Tự **ghép cặp xoay `180°`** úp vào nhau (quét cả 4 hướng `+X/-X/+Y/-Y`), thử đa thứ tự MaxRects, chèn khe hở & lỗ rỗng bên trong chi tiết lớn, chạy luồng nền không treo giao diện.
+- **Xuất DXF chuẩn AutoCAD R12 (`AC1009`):**
+  - Xuất tỉ lệ `1:1` (mm) gồm khung phôi, lề bìa, biên dạng chi tiết, lỗ cắt và tiêu đề từng tấm (`TAM #...`); tự hỏi xác nhận nếu trùng tên file.
 
 ---
 
@@ -79,7 +84,7 @@ flowchart LR
 XEP PHOI/
 ├── src/                        # Mã nguồn C# (.NET Framework 4.x WinForms)
 │   ├── Program.cs              # Điểm khởi chạy & nhận tham số dòng lệnh
-│   ├── MainForm.cs             # Giao diện, bảng chi tiết, CSV/Folder import, Undo/Redo
+│   ├── MainForm.cs             # Giao diện chính, bảng chi tiết, CSV/Folder import, Undo/Redo
 │   ├── PreviewCanvas.cs        # Vẽ 2D, quét chọn CAD, đo kích thước, snap & va chạm
 │   ├── NestingEngine.cs        # Thuật toán xếp phôi True-Shape & ghép cặp 180°
 │   ├── DxfParser.cs            # Đọc & bóc tách biên dạng DXF
@@ -90,11 +95,6 @@ XEP PHOI/
 │   └── xep_phoi.ico            # Biểu tượng ứng dụng đa độ phân giải (16/32/48/256)
 ├── tests/
 │   └── TestRunner.cs           # Bộ 17 bài kiểm tra tự động
-├── XUAT DXF CAD/               # Macro SolidWorks & AutoLISP CADian
-│   ├── Macro_Duc.bas           # Mã nguồn VBA SolidWorks
-│   ├── XUAT DXF DUC.swp        # File macro SolidWorks
-│   ├── GopBanVe_CADian.lsp     # Script AutoLISP gộp bản vẽ tổng
-│   └── README.md               # Hướng dẫn chi tiết riêng cho phần Macro
 ├── build.ps1                   # Script biên dịch ra XepPhoi.exe
 └── XepPhoi.exe                 # File chạy độc lập (portable)
 ```
@@ -103,14 +103,11 @@ XEP PHOI/
 
 ## ⚡ Cài đặt & Biên dịch
 
-### Biên dịch lại `XepPhoi.exe`
-```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1
-```
+1. **Chạy trực tiếp:** Mở **`XepPhoi.exe`**.
+2. **Biên dịch lại sau khi sửa mã nguồn trong `src/`:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File build.ps1
+   ```
 
 > [!TIP]
-> Không cần cài Visual Studio — `build.ps1` dùng sẵn `csc.exe` của .NET Framework 4.x có sẵn trên Windows.
-
-### Cập nhật Macro vào SolidWorks
-> [!IMPORTANT]
-> SolidWorks chỉ chạy code đã lưu bên trong `XUAT DXF DUC.swp`. Sau khi sửa `Macro_Duc.bas`, mở **SolidWorks → Tools → Macro → Edit...** chọn `XUAT DXF DUC.swp`, xóa module cũ, **Import File...** chọn `Macro_Duc.bas` và nhấn **`Ctrl + S`** để lưu lại.
+> Không cần cài Visual Studio — `build.ps1` dùng sẵn trình biên dịch `csc.exe` của .NET Framework 4.x có sẵn trên Windows.

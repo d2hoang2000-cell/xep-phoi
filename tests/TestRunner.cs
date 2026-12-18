@@ -165,7 +165,8 @@ namespace XepPhoi
             string mpDxf = Path.Combine(Path.GetTempPath(), "multi_part_cad_test.dxf");
             WriteMultiPartTestDxf(mpDxf);
             List<PartItem> mpParts = DxfParser.ParseMultiParts(mpDxf, "CAD", 2.0);
-            Assert(mpParts.Count == 3, "ParseMultiParts expected 3 parts, got " + mpParts.Count);
+            Assert(mpParts.Count == 3, "ParseMultiParts expected 3 parts, got " + mpParts.Count + " [" +
+                string.Join(", ", mpParts.Select(x => x.Name + ":" + x.Length + "x" + x.Width).ToArray()) + "]");
             PartItem left = mpParts.FirstOrDefault(x => x.Name == "P_LEFT");
             Assert(left != null && left.Quantity == 3 && left.Geometry.Holes.Count == 2 && Math.Abs(left.Thickness - 2.0) < 0.01,
                 "P_LEFT expected qty=3, holes=2, thickness=2");
@@ -535,6 +536,178 @@ namespace XepPhoi
             Assert(placed17Multi == 200, "Expected 200 placed parts across sheets, got " + placed17Multi);
             Console.WriteLine("PASS: 180-deg interlocking (-X/-Y + multi-sheet: " + rot180Or270 + "/68 rotated, 200-> " + r17Multi.Sheets.Count + " sheets)");
 
+            // 18. ParseMultiParts with enclosing group frame ("3 mm 5052"), rotation deduplication, mirror separation, and named merge
+            string multiDedupPath = Path.Combine(Path.GetTempPath(), "multi_dedup_test.dxf");
+            WriteMultiDedupTestDxf(multiDedupPath);
+            List<PartItem> dedupParts = DxfParser.ParseMultiParts(multiDedupPath, "CT", 0, true);
+            Assert(dedupParts.Count == 3, "Expected 3 merged part groups, got " + dedupParts.Count +
+                (dedupParts.Count > 0 ? (" [0]=" + dedupParts[0].Name + " " + dedupParts[0].Length + "x" + dedupParts[0].Width + " qty=" + dedupParts[0].Quantity) : ""));
+            int totalDedupQty = 0;
+            bool foundQty3 = false, foundQty1Mirror = false, foundNamed2 = false;
+            foreach (PartItem dp in dedupParts)
+            {
+                totalDedupQty += dp.Quantity;
+                Assert(string.Equals(dp.Material, "5052", StringComparison.OrdinalIgnoreCase), "Expected Material 5052, got " + dp.Material);
+                Assert(Math.Abs(dp.Thickness - 3.0) < 0.01, "Expected Thickness 3, got " + dp.Thickness);
+                if (dp.Name == "PART_A" && dp.Quantity == 2) foundNamed2 = true;
+                else if (dp.Quantity == 3) foundQty3 = true;
+                else if (dp.Quantity == 1) foundQty1Mirror = true;
+            }
+            Assert(totalDedupQty == 6 && foundQty3 && foundQty1Mirror && foundNamed2,
+                "Unexpected Test 18 breakdown: totalQty=" + totalDedupQty);
+            Console.WriteLine("PASS: ParseMultiParts frame filter (3 mm 5052) + rotation merge (3+1 mirror+2 named = 3 rows, SL=6)");
+
+            // 19. Priority 1: BLOCK (INSERT) parts ignore stray exploded letters and non-cutting layers
+            string blockMultiPath = Path.Combine(Path.GetTempPath(), "block_multi_test.dxf");
+            WriteBlockMultiTestDxf(blockMultiPath);
+            List<PartItem> blkParts = DxfParser.ParseMultiParts(blockMultiPath, "CT", 2, true);
+            Assert(blkParts.Count == 2, "Expected 2 block part groups (BRACKET_1 x2, PLATE_2 x1), got " + blkParts.Count);
+            PartItem bp1 = blkParts.Find(x => x.Name == "BRACKET_1");
+            PartItem bp2 = blkParts.Find(x => x.Name == "PLATE_2");
+            Assert(bp1 != null && bp1.Quantity == 2, "Expected BRACKET_1 qty=2");
+            Assert(bp2 != null && bp2.Quantity == 1, "Expected PLATE_2 qty=1");
+            Console.WriteLine("PASS: ParseMultiParts Block INSERT priority (BRACKET_1 qty=2, PLATE_2 qty=1, stray clutter ignored)");
+
+            // 20. Oversized sheet rule: standard thickness (5052 3mm) stays on 1220x2500 even when 2000x6000 is checked;
+            // oversized thickness (5052 4mm with 3290x526 part) uses 2000x6000 only while oversized parts remain.
+            List<PartItem> ruleParts = new List<PartItem>
+            {
+                new PartItem { Name = "P3_A", Material = "5052", Thickness = 3, Length = 800, Width = 400, Quantity = 10, Selected = true, Geometry = DxfGeometry.CreateRectangle(800, 400) },
+                new PartItem { Name = "P4_LONG", Material = "5052", Thickness = 4, Length = 3290, Width = 526, Quantity = 2, Selected = true, Geometry = DxfGeometry.CreateRectangle(3290, 526) },
+                new PartItem { Name = "P4_SMALL", Material = "5052", Thickness = 4, Length = 500, Width = 400, Quantity = 4, Selected = true, Geometry = DxfGeometry.CreateRectangle(500, 400) }
+            };
+            NestingSettings s20 = new NestingSettings
+            {
+                SheetLength = 2500,
+                SheetWidth = 1220,
+                EdgeMargin = 10,
+                Kerf = 2,
+                SetMultiplier = 1,
+                RotationStepDeg = 15,
+                AllowedSheetSizes = new List<SheetSizeOption>
+                {
+                    new SheetSizeOption(1220, 2500),
+                    new SheetSizeOption(2000, 6000)
+                }
+            };
+            NestingResult r20 = NestingEngine.Run(ruleParts, s20);
+            int sheets3mm = 0;
+            bool saw4mm6000 = false;
+            foreach (NestedSheet sh in r20.Sheets)
+            {
+                if (Math.Abs(sh.Thickness - 3.0) < 0.05)
+                {
+                    sheets3mm++;
+                    Assert(Math.Abs(sh.SheetLength - 2500) < 1 && Math.Abs(sh.SheetWidth - 1220) < 1,
+                        "5052 3mm must only use 2500x1220, got " + sh.SheetLength + "x" + sh.SheetWidth);
+                }
+                else if (Math.Abs(sh.Thickness - 4.0) < 0.05)
+                {
+                    if (Math.Abs(sh.SheetLength - 6000) < 1 && Math.Abs(sh.SheetWidth - 2000) < 1) saw4mm6000 = true;
+                }
+            }
+            Assert(sheets3mm >= 1 && saw4mm6000, "Expected 3mm on 2500x1220 and 4mm using 6000x2000");
+            VerifyNoBoundingBoxOverlaps(r20);
+            Console.WriteLine("PASS: Oversized-sheet rule (" + r20.GetSummaryBreakdown() + ")");
+
+            // 21. Overlapping-bbox curved parts stay separate while real inner holes still merge
+            string curvedNestPath = Path.Combine(Path.GetTempPath(), "curved_nest_test.dxf");
+            WriteCurvedNestedTestDxf(curvedNestPath);
+            List<PartItem> curvedParts = DxfParser.ParseMultiParts(curvedNestPath, "CT", 3, true);
+            Assert(curvedParts.Count == 2, "Expected 2 separate curved parts (not merged by bbox overlap), got " + curvedParts.Count);
+            int holesSum = 0;
+            foreach (PartItem cp in curvedParts) holesSum += (cp.Geometry != null && cp.Geometry.Holes != null) ? cp.Geometry.Holes.Count : 0;
+            Assert(holesSum == 1, "Expected 1 inner circle hole preserved inside bottom curved part, got " + holesSum);
+            Console.WriteLine("PASS: Overlapping-bbox curved parts separated cleanly (2 parts, 1 inner hole)");
+
+            // 22. Layer/color/open-curve/off-layer/title-block-junk filtering in ParseMultiParts
+            string filterDxfPath = Path.Combine(Path.GetTempPath(), "layer_color_filter_test.dxf");
+            WriteLayerColorFilterTestDxf(filterDxfPath);
+            List<PartItem> filteredParts = DxfParser.ParseMultiParts(filterDxfPath, "CT", 0, false);
+            if (filteredParts.Count != 2)
+            {
+                foreach (PartItem fp in filteredParts)
+                    Console.WriteLine("  GOT: " + fp.Name + " " + fp.Length + "x" + fp.Width + " mat=" + fp.Material + " thk=" + fp.Thickness);
+            }
+            Assert(filteredParts.Count == 2, "Expected exactly 2 real white closed parts, got " + filteredParts.Count);
+            foreach (PartItem fp in filteredParts)
+            {
+                Assert(Math.Abs(fp.Thickness - 3.0) < 0.05 && string.Equals(fp.Material, "5052", StringComparison.OrdinalIgnoreCase),
+                    "Expected 5052 3mm from green frame, got " + fp.Material + " " + fp.Thickness);
+            }
+            Console.WriteLine("PASS: Non-cutting layer/color/open-curve/off-layer/title-block junk filtered cleanly (2 parts)");
+
+            // 23. Open-line tick INSERT blocks do NOT hijack Priority 1, and unjoined 4-LINE plates stitch without needing Join
+            string tickUnjoinedPath = Path.Combine(Path.GetTempPath(), "tick_block_unjoined_test.dxf");
+            WriteUnjoinedAndOpenTickBlockDxf(tickUnjoinedPath);
+            List<PartItem> tickParts = DxfParser.ParseMultiParts(tickUnjoinedPath, "CT", 0, true);
+            Assert(tickParts.Count == 1, "Expected 1 deduplicated 500x200 plate, got " + tickParts.Count);
+            Assert(tickParts[0].Quantity == 2, "Expected Quantity=2 for 2 unjoined 500x200 plates, got " + tickParts[0].Quantity);
+            Assert(Math.Abs(tickParts[0].Length - 500) < 1.0 && Math.Abs(tickParts[0].Width - 200) < 1.0,
+                "Expected 500x200 plate, got " + tickParts[0].Length + "x" + tickParts[0].Width);
+            Console.WriteLine("PASS: Open tick blocks ignored & unjoined 4-LINE plates stitched + deduplicated (qty=2)");
+
+            // 24. White rect plate with 2 inner cutouts + gapped multi-segment curved plate NOT dropped by frame/closed checks
+            string noDropPath = Path.Combine(Path.GetTempPath(), "no_drop_plates_test.dxf");
+            WriteFrameWithCutoutsAndGapsTestDxf(noDropPath);
+            List<PartItem> noDropParts = DxfParser.ParseMultiParts(noDropPath, "CT", 0, false);
+            Assert(noDropParts.Count == 4, "Expected all 4 parts inside 4 mm 5052 frame, got " + noDropParts.Count);
+            foreach (PartItem np in noDropParts)
+            {
+                Assert(Math.Abs(np.Thickness - 4.0) < 0.05 && string.Equals(np.Material, "5052", StringComparison.OrdinalIgnoreCase),
+                    "Expected 5052 4mm from green frame, got " + np.Material + " " + np.Thickness);
+            }
+            Console.WriteLine("PASS: White plate with 2 cutouts + gapped multi-segment curved plate preserved cleanly (4 parts)");
+
+            // 25. Multi-height DXF row spacing (no header overlap) + MARKING layer preservation in exported DXF
+            string markSrcDxf = Path.Combine(Path.GetTempPath(), "marking_src_test.dxf");
+            WriteMarkingPreservationTestDxf(markSrcDxf);
+            List<PartItem> markParts = DxfParser.ParseMultiParts(markSrcDxf, "CT", 3, false);
+            Assert(markParts.Count == 1, "Expected 1 part with marking line, got " + markParts.Count);
+            Assert(markParts[0].Geometry != null && markParts[0].Geometry.MarkingLines.Count == 1,
+                "Expected 1 MarkingLine attached to part, got " + (markParts[0].Geometry == null ? 0 : markParts[0].Geometry.MarkingLines.Count));
+
+            NestingResult res25 = new NestingResult();
+            NestedSheet row1Sh = new NestedSheet();
+            row1Sh.SheetNumber = 1; row1Sh.Material = "5052"; row1Sh.Thickness = 3;
+            row1Sh.SheetLength = 2500; row1Sh.SheetWidth = 1220; row1Sh.EdgeMargin = 10;
+            PlacedPart ppMark = new PlacedPart();
+            ppMark.Part = markParts[0]; ppMark.DisplayName = markParts[0].Name;
+            ppMark.X = 10; ppMark.Y = 10;
+            ppMark.Geometry = markParts[0].Geometry.GetRotated(90);
+            ppMark.PlacedLength = ppMark.Geometry.Width; ppMark.PlacedWidth = ppMark.Geometry.Height;
+            row1Sh.PlacedParts.Add(ppMark);
+
+            NestedSheet row2Sh = new NestedSheet();
+            row2Sh.SheetNumber = 1; row2Sh.Material = "5052"; row2Sh.Thickness = 4;
+            row2Sh.SheetLength = 6000; row2Sh.SheetWidth = 2000; row2Sh.EdgeMargin = 10;
+            res25.Sheets.Add(row1Sh);
+            res25.Sheets.Add(row2Sh);
+
+            string outDxf25 = Path.Combine(Path.GetTempPath(), "marking_and_rows_out.dxf");
+            DxfWriter.SaveNestingDxf(outDxf25, res25);
+            string dxf25Content = File.ReadAllText(outDxf25);
+            Assert(dxf25Content.Contains("\r\nMARKING\r\n") || dxf25Content.Contains("\nMARKING\n"),
+                "Exported DXF must contain MARKING layer");
+            // Row 1 is at y=0 (height 1220); Row 2 (height 2000) must sit strictly below y=0 (top+header < 0)
+            Assert(dxf25Content.Contains("-2500"),
+                "Row 2 (2000mm tall) must be placed at y=-2500 below Row 1 (y=0) to prevent header overlap");
+            Console.WriteLine("PASS: Multi-height DXF row spacing (no header overlap) & MARKING layer preserved in exported DXF");
+
+            // 26. DXF unit scaling ($INSUNITS=1 Inches -> *25.4 mm) for both ParseFile and ParseMultiParts
+            string inchDxfPath = Path.Combine(Path.GetTempPath(), "inch_units_test.dxf");
+            WriteInchUnitsTestDxf(inchDxfPath);
+            PartItem inchSingle = DxfParser.ParseFile(inchDxfPath);
+            Assert(Math.Abs(inchSingle.Length - 2052.4) < 0.2 && Math.Abs(inchSingle.Width - 490.2) < 0.2,
+                "Expected 2052.4x490.2 mm from inch DXF, got " + inchSingle.Length + "x" + inchSingle.Width);
+            Assert(inchSingle.Geometry != null && inchSingle.Geometry.Holes.Count == 1 &&
+                   Math.Abs(inchSingle.Geometry.Holes[0].Radius - 12.7) < 0.1,
+                "Expected 12.7 mm hole radius from 0.5 inch circle");
+            List<PartItem> inchMulti = DxfParser.ParseMultiParts(inchDxfPath, "CT", 3, false);
+            Assert(inchMulti.Count == 1 && Math.Abs(inchMulti[0].Length - 2052.4) < 0.2,
+                "Expected ParseMultiParts 2052.4 mm from inch DXF, got " + (inchMulti.Count > 0 ? inchMulti[0].Length : 0));
+            Console.WriteLine("PASS: Inch DXF ($INSUNITS=1) scaled x25.4 to mm cleanly (2052.4x490.2)");
+
             Console.WriteLine("ALL TESTS PASSED");
             return 0;
         }
@@ -662,6 +835,240 @@ namespace XepPhoi
                         string.Format("Part {0} out of bounds on sheet #{1}", pp.DisplayName, s.SheetNumber));
                 }
             }
+        }
+
+        private static void AppendPoly(StringBuilder sb, double[] xy)
+        {
+            int count = xy.Length / 2;
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n90\r\n" + count + "\r\n70\r\n1");
+            for (int i = 0; i < xy.Length; i += 2)
+            {
+                sb.AppendLine("10\r\n" + xy[i].ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) +
+                              "\r\n20\r\n" + xy[i + 1].ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static void WriteMultiDedupTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+
+            // Outer group frame 2000x1000 with "3 mm 5052" text near top-left
+            AppendPoly(sb, new double[] { 0, 0, 2000, 0, 2000, 1000, 0, 1000 });
+            sb.AppendLine("0\r\nTEXT\r\n8\r\n0\r\n10\r\n40\r\n20\r\n950\r\n40\r\n25\r\n1\r\n3 mm 5052");
+
+            // Base L-shape: (0,0)-(120,0)-(120,30)-(30,30)-(30,60)-(0,60) at (100,100)
+            double[] l0 = new double[] { 100, 100, 220, 100, 220, 130, 130, 130, 130, 160, 100, 160 };
+            AppendPoly(sb, l0);
+
+            // Same L-shape rotated 90 deg CCW around (0,0) shifted to (400,100)
+            double[] l90 = new double[] { 400, 100, 400, 220, 370, 220, 370, 130, 340, 130, 340, 100 };
+            AppendPoly(sb, l90);
+
+            // Same L-shape rotated 180 deg shifted to (600,200)
+            double[] l180 = new double[] { 600, 200, 480, 200, 480, 170, 570, 170, 570, 140, 600, 140 };
+            AppendPoly(sb, l180);
+
+            // Mirrored L-shape (reflection: x -> -x) shifted to (800,100) — must NOT merge!
+            double[] lMirror = new double[] { 800, 100, 680, 100, 680, 130, 770, 130, 770, 160, 800, 160 };
+            AppendPoly(sb, lMirror);
+
+            // Two named rectangular parts PART_A (200x80) at (100,500) and (400,500)
+            AppendPoly(sb, new double[] { 100, 500, 300, 500, 300, 580, 100, 580 });
+            sb.AppendLine("0\r\nTEXT\r\n8\r\n0\r\n10\r\n150\r\n20\r\n535\r\n40\r\n20\r\n1\r\nPART_A");
+
+            AppendPoly(sb, new double[] { 400, 500, 600, 500, 600, 580, 400, 580 });
+            sb.AppendLine("0\r\nTEXT\r\n8\r\n0\r\n10\r\n450\r\n20\r\n535\r\n40\r\n20\r\n1\r\nPART_A");
+
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteBlockMultiTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nBLOCKS");
+
+            // Block BRACKET_1: 200x100
+            sb.AppendLine("0\r\nBLOCK\r\n8\r\n0\r\n2\r\nBRACKET_1\r\n70\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0");
+            AppendPoly(sb, new double[] { 0, 0, 200, 0, 200, 100, 0, 100 });
+            sb.AppendLine("0\r\nENDBLK\r\n8\r\n0");
+
+            // Block PLATE_2: 300x150
+            sb.AppendLine("0\r\nBLOCK\r\n8\r\n0\r\n2\r\nPLATE_2\r\n70\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0");
+            AppendPoly(sb, new double[] { 0, 0, 300, 0, 300, 150, 0, 150 });
+            sb.AppendLine("0\r\nENDBLK\r\n8\r\n0");
+            sb.AppendLine("0\r\nENDSEC");
+
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            // 2 INSERTs of BRACKET_1 (0 deg and 90 deg)
+            sb.AppendLine("0\r\nINSERT\r\n8\r\n0\r\n2\r\nBRACKET_1\r\n10\r\n0\r\n20\r\n0\r\n41\r\n1\r\n42\r\n1\r\n50\r\n0");
+            sb.AppendLine("0\r\nINSERT\r\n8\r\n0\r\n2\r\nBRACKET_1\r\n10\r\n400\r\n20\r\n0\r\n41\r\n1\r\n42\r\n1\r\n50\r\n90");
+            // 1 INSERT of PLATE_2
+            sb.AppendLine("0\r\nINSERT\r\n8\r\n0\r\n2\r\nPLATE_2\r\n10\r\n700\r\n20\r\n0\r\n41\r\n1\r\n42\r\n1\r\n50\r\n0");
+
+            // Loose exploded tiny letter (8x5) & stray MARKING layer polyline outside blocks
+            AppendPoly(sb, new double[] { 10, 250, 18, 250, 18, 255, 10, 255 });
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\nMARKING\r\n90\r\n4\r\n70\r\n1");
+            sb.AppendLine("10\r\n50\r\n20\r\n250\r\n10\r\n150\r\n20\r\n250\r\n10\r\n150\r\n20\r\n300\r\n10\r\n50\r\n20\r\n300");
+
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteCurvedNestedTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+
+            // Bottom arch plate: y=0 along bottom, curved top peaking at y=300 at x=500, ending at (1000, 120)
+            AppendPoly(sb, new double[] {
+                0, 80,
+                250, 220,
+                500, 300,
+                750, 250,
+                1000, 120,
+                1000, 0,
+                0, 0
+            });
+            // Inner hole strictly inside bottom arch plate
+            sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n500\r\n20\r\n100\r\n40\r\n15");
+
+            // Top thin curved strip sitting 20mm above bottom arch's top curve (bboxes overlap heavily in Y [100..340] vs [0..300])
+            AppendPoly(sb, new double[] {
+                0, 100,
+                250, 240,
+                500, 320,
+                750, 270,
+                1000, 140,
+                1000, 165,
+                750, 295,
+                500, 345,
+                250, 265,
+                0, 125
+            });
+
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteLayerColorFilterTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nTABLES\r\n0\r\nTABLE\r\n2\r\nLAYER");
+            sb.AppendLine("0\r\nLAYER\r\n2\r\n0\r\n70\r\n0\r\n62\r\n7");
+            sb.AppendLine("0\r\nLAYER\r\n2\r\nMARK\r\n70\r\n0\r\n62\r\n2");
+            sb.AppendLine("0\r\nLAYER\r\n2\r\nOFF_LAYER\r\n70\r\n0\r\n62\r\n-7");
+            sb.AppendLine("0\r\nENDTAB\r\n0\r\nENDSEC");
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+
+            // Green (62=3) enclosing frame + header "3 mm 5052"
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n3\r\n90\r\n4\r\n70\r\n1\r\n10\r\n0\r\n20\r\n0\r\n10\r\n2000\r\n20\r\n0\r\n10\r\n2000\r\n20\r\n1000\r\n10\r\n0\r\n20\r\n1000");
+            sb.AppendLine("0\r\nTEXT\r\n8\r\n0\r\n10\r\n50\r\n20\r\n920\r\n1\r\n3 mm 5052");
+
+            // 2 real white (62=7) closed parts inside green frame
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n100\r\n20\r\n100\r\n10\r\n400\r\n20\r\n100\r\n10\r\n400\r\n20\r\n300\r\n10\r\n100\r\n20\r\n300");
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n500\r\n20\r\n100\r\n10\r\n800\r\n20\r\n100\r\n10\r\n800\r\n20\r\n300\r\n10\r\n500\r\n20\r\n300");
+
+            // Yellow (62=2) marking closed polyline on layer 0 (same layer, different color)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n2\r\n90\r\n4\r\n70\r\n1\r\n10\r\n900\r\n20\r\n100\r\n10\r\n1000\r\n20\r\n100\r\n10\r\n1000\r\n20\r\n180\r\n10\r\n900\r\n20\r\n180");
+
+            // Open white curve/polyline on layer 0
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n3\r\n70\r\n0\r\n10\r\n1100\r\n20\r\n100\r\n10\r\n1300\r\n20\r\n200\r\n10\r\n1500\r\n20\r\n150");
+
+            // White closed rectangle on OFF_LAYER (layer turned OFF via negative color)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\nOFF_LAYER\r\n90\r\n4\r\n70\r\n1\r\n10\r\n1100\r\n20\r\n400\r\n10\r\n1400\r\n20\r\n400\r\n10\r\n1400\r\n20\r\n600\r\n10\r\n1100\r\n20\r\n600");
+
+            // Small 20x15 white closed square outside labeled frame (exploded title-block text)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n2200\r\n20\r\n0\r\n10\r\n2220\r\n20\r\n0\r\n10\r\n2220\r\n20\r\n15\r\n10\r\n2200\r\n20\r\n15");
+
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteUnjoinedAndOpenTickBlockDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nBLOCKS");
+            sb.AppendLine("0\r\nBLOCK\r\n2\r\nTICK_MARK\r\n10\r\n0\r\n20\r\n0");
+            sb.AppendLine("0\r\nLINE\r\n8\r\n0\r\n62\r\n2\r\n10\r\n0\r\n20\r\n0\r\n11\r\n33.8\r\n21\r\n9.1");
+            sb.AppendLine("0\r\nENDBLK");
+            sb.AppendLine("0\r\nENDSEC");
+
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            // 6 INSERTs of open yellow tick block
+            for (int i = 0; i < 6; i++)
+            {
+                sb.AppendLine("0\r\nINSERT\r\n2\r\nTICK_MARK\r\n10\r\n" + (100 + i * 50) + "\r\n20\r\n500");
+            }
+
+            // 2 loose unjoined closed plates (4 separate LINEs each, 500x200, white 62=7)
+            AppendLine(sb, 0, 0, 500, 0);
+            AppendLine(sb, 500, 0, 500, 200);
+            AppendLine(sb, 500, 200, 0, 200);
+            AppendLine(sb, 0, 200, 0, 0);
+
+            AppendLine(sb, 600, 0, 1100, 0);
+            AppendLine(sb, 1100, 0, 1100, 200);
+            AppendLine(sb, 1100, 200, 600, 200);
+            AppendLine(sb, 600, 200, 600, 0);
+
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteFrameWithCutoutsAndGapsTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+
+            // Green (62=3) enclosing frame + header "4 mm 5052"
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n3\r\n90\r\n4\r\n70\r\n1\r\n10\r\n0\r\n20\r\n0\r\n10\r\n5000\r\n20\r\n0\r\n10\r\n5000\r\n20\r\n2500\r\n10\r\n0\r\n20\r\n2500");
+            sb.AppendLine("0\r\nTEXT\r\n8\r\n0\r\n10\r\n50\r\n20\r\n2400\r\n1\r\n4 mm 5052");
+
+            // 1. White rectangular plate (800x600) with 2 inner rectangular cutouts (100x50 each)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n100\r\n20\r\n100\r\n10\r\n900\r\n20\r\n100\r\n10\r\n900\r\n20\r\n700\r\n10\r\n100\r\n20\r\n700");
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n200\r\n20\r\n200\r\n10\r\n300\r\n20\r\n200\r\n10\r\n300\r\n20\r\n250\r\n10\r\n200\r\n20\r\n250");
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n500\r\n20\r\n200\r\n10\r\n600\r\n20\r\n200\r\n10\r\n600\r\n20\r\n250\r\n10\r\n500\r\n20\r\n250");
+
+            // 2. White crescent/curved plate (1200x1000) made of 4 unjoined lines with a small 2mm gap + triangular inner cutout
+            AppendLine(sb, 1200, 100, 2400, 100);
+            AppendLine(sb, 2400, 100, 2400, 1100);
+            AppendLine(sb, 2400, 1100, 1800, 900);
+            AppendLine(sb, 1800, 900, 1200, 102); // 2mm gap at (1200,100)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n3\r\n70\r\n1\r\n10\r\n2000\r\n20\r\n400\r\n10\r\n2250\r\n20\r\n400\r\n10\r\n2150\r\n20\r\n650");
+
+            // 3 & 4. Two small white trapezoidal stiffeners (200x40)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n100\r\n20\r\n900\r\n10\r\n300\r\n20\r\n900\r\n10\r\n280\r\n20\r\n940\r\n10\r\n120\r\n20\r\n940");
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n400\r\n20\r\n900\r\n10\r\n600\r\n20\r\n900\r\n10\r\n580\r\n20\r\n940\r\n10\r\n420\r\n20\r\n940");
+
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteMarkingPreservationTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            // White (62=7) closed 500x300 plate
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n62\r\n7\r\n90\r\n4\r\n70\r\n1\r\n10\r\n0\r\n20\r\n0\r\n10\r\n500\r\n20\r\n0\r\n10\r\n500\r\n20\r\n300\r\n10\r\n0\r\n20\r\n300");
+            // Yellow (62=2) bend/marking line inside the plate
+            sb.AppendLine("0\r\nLINE\r\n8\r\n0\r\n62\r\n2\r\n10\r\n50\r\n20\r\n150\r\n11\r\n450\r\n21\r\n150");
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteInchUnitsTestDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n$INSUNITS\r\n70\r\n1\r\n0\r\nENDSEC");
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            // 80.80315" x 19.3" (= 2052.4mm x 490.22mm)
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n90\r\n4\r\n70\r\n1\r\n10\r\n0\r\n20\r\n0\r\n10\r\n80.80315\r\n20\r\n0\r\n10\r\n80.80315\r\n20\r\n19.3\r\n10\r\n0\r\n20\r\n19.3");
+            // 0.5" radius hole (= 12.7mm)
+            sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n10\r\n20\r\n10\r\n40\r\n0.5");
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }
 
         private static void Assert(bool cond, string msg)

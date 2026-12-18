@@ -1690,6 +1690,7 @@ namespace XepPhoi
             Dictionary<string, int> layerColors = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> hiddenLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<DxfPair> entitiesPairs = new List<DxfPair>();
+            double unitScale = 1.0;
 
             int idx = 0;
             while (idx < pairs.Count)
@@ -1711,7 +1712,11 @@ namespace XepPhoi
                     }
                     int secEnd = idx;
 
-                    if (sectionName == "TABLES")
+                    if (sectionName == "HEADER")
+                    {
+                        unitScale = ParseHeaderUnitScale(pairs, secStart, secEnd);
+                    }
+                    else if (sectionName == "TABLES")
                     {
                         ParseLayerTable(pairs, secStart, secEnd, layerColors, hiddenLayers);
                     }
@@ -1730,7 +1735,35 @@ namespace XepPhoi
                 idx++;
             }
 
-            ParseEntities(entitiesPairs, 0, entitiesPairs.Count, blocks, geom, collectedTexts, posTexts, 0, 0, 1, 1, 0, 0, topLevelInserts, layerColors, hiddenLayers);
+            ParseEntities(entitiesPairs, 0, entitiesPairs.Count, blocks, geom, collectedTexts, posTexts, 0, 0, unitScale, unitScale, 0, 0, topLevelInserts, layerColors, hiddenLayers);
+        }
+
+        private static double ParseHeaderUnitScale(List<DxfPair> pairs, int start, int end)
+        {
+            int insUnits = 0;
+            int lUnits = 0;
+            for (int i = start; i < end; i++)
+            {
+                if (pairs[i].Code == 9)
+                {
+                    string varName = (pairs[i].Value ?? "").Trim().ToUpperInvariant();
+                    if (varName == "$INSUNITS" && i + 1 < end && pairs[i + 1].Code == 70)
+                    {
+                        insUnits = ParseInt(pairs[i + 1].Value);
+                    }
+                    else if (varName == "$LUNITS" && i + 1 < end && pairs[i + 1].Code == 70)
+                    {
+                        lUnits = ParseInt(pairs[i + 1].Value);
+                    }
+                }
+            }
+            if (insUnits == 1) return 25.4;
+            if (insUnits == 2) return 304.8;
+            if (insUnits == 4) return 1.0;
+            if (insUnits == 5) return 10.0;
+            if (insUnits == 6) return 1000.0;
+            if (insUnits <= 0 && (lUnits == 3 || lUnits == 4)) return 25.4;
+            return 1.0;
         }
 
         private static void ParseLayerTable(

@@ -35,11 +35,12 @@
 ## 🔄 Quy trình sử dụng
 
 ```mermaid
+%%{init: {'flowchart': {'wrappingWidth': 400}}}%%
 flowchart TD
-    A["1. Nạp DXF / DWG / CSV hoặc + Nhập tay"] --> B["2. Chỉnh Vật liệu, Độ dày, Số lượng & Xem chi tiết"]
-    B --> C["3. Chọn khổ phôi, Mạch cắt, Lề bìa & Số bộ"]
-    C --> D["4. Bấm XẾP PHÔI & ĐẾM TẤM (True-Shape + Xoay 180°)"]
-    D --> E["5. Đọc tổng số tấm phôi • Đo (M) • Xuất DXF (tùy chọn)"]
+    A["1. Nạp DXF / DWG / Nhập tay"] --> B["2. Chỉnh Vật liệu, Dày, SL"]
+    B --> C["3. Chọn khổ phôi & thông số"]
+    C --> D["4. Bấm XẾP PHÔI & ĐẾM TẤM"]
+    D --> E["5. Đếm số tấm & Xuất DXF"]
 ```
 
 ---

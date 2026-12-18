@@ -35,11 +35,11 @@
 ## 🔄 Quy trình sử dụng
 
 ```mermaid
-flowchart LR
-    IN["Nạp DXF / DWG / CSV / Nhập tay"] -->|"Chỉnh Vật liệu, Độ dày, SL"| TBL["Kiểm tra bảng & Xem chi tiết"]
-    TBL -->|"Chọn khổ phôi, Mạch cắt, Số bộ"| NEST["Bấm XẾP PHÔI & ĐẾM TẤM"]
-    NEST -->|"True-Shape + Xoay 180°"| VIEW["Xem tổng tấm & chỉnh tay / Đo (M)"]
-    VIEW -->|"Lưu tỉ lệ 1:1"| EXP["Xuất sơ đồ DXF (R12)"]
+flowchart TD
+    A["1. Nạp DXF / DWG / CSV hoặc + Nhập tay"] --> B["2. Chỉnh Vật liệu, Độ dày, Số lượng & Xem chi tiết"]
+    B --> C["3. Chọn khổ phôi, Mạch cắt, Lề bìa & Số bộ"]
+    C --> D["4. Bấm XẾP PHÔI & ĐẾM TẤM (True-Shape + Xoay 180°)"]
+    D --> E["5. Đọc tổng số tấm phôi • Đo (M) • Xuất DXF (tùy chọn)"]
 ```
 
 ---

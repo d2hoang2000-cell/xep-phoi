@@ -23,6 +23,9 @@
 
 **Xếp Phôi Đơn Giản (`XepPhoi.exe`)** là phần mềm Windows Desktop độc lập giúp xếp phôi tấm kim loại tự động (Auto Nesting 2D True-Shape) và hiển thị trực quan **một bộ (hoặc nhiều bộ) chi tiết cần dùng bao nhiêu tấm phôi theo từng Vật liệu + Độ dày**.
 
+> [!IMPORTANT]
+> Đây là **phần mềm xếp phôi đơn giản**, dùng chủ yếu để **đếm và tính toán số lượng tấm phôi cần dùng nhằm làm đề nghị cấp vật tư** — **không phải phần mềm xuất G-code / điều khiển máy cắt laser** (như CypCut, Lantek...).
+
 > [!NOTE]
 > Phần mềm được đóng gói thành **1 file `XepPhoi.exe` duy nhất** (đã nhúng sẵn icon `xep_phoi.ico`), chạy trực tiếp trên Windows 7/10/11 không cần cài đặt. Có thể copy riêng file `XepPhoi.exe` sang máy khác hoặc mở song song nhiều cửa sổ cùng lúc.
 

@@ -10,7 +10,8 @@
 
 <p align="center">
   <a href="#-tổng-quan">🎯 Tổng quan</a> •
-  <a href="#-quy-trình-sử-dụng">🔄 Quy trình sử dụng</a> •
+  <a href="#-quy-trình-sử-dụng">🔄 Quy trình</a> •
+  <a href="#-hướng-dẫn-sử-dụng-từng-bước">📸 Hướng dẫn từng bước</a> •
   <a href="#-tính-năng-nổi-bật">✨ Tính năng</a> •
   <a href="#-phím-tắt--thao-tác-trên-sơ-đồ-2d">🖱️ Thao tác & Phím tắt</a> •
   <a href="#-cấu-trúc-mã-nguồn">📁 Cấu trúc</a> •
@@ -40,6 +41,29 @@ flowchart LR
     NEST -->|"True-Shape + Xoay 180°"| VIEW["Xem tổng tấm & chỉnh tay / Đo (M)"]
     VIEW -->|"Lưu tỉ lệ 1:1"| EXP["Xuất sơ đồ DXF (R12)"]
 ```
+
+---
+
+## 📸 Hướng dẫn sử dụng từng bước
+
+### Bước 1: Nạp danh sách chi tiết (`.dxf` / `.dwg` / `.csv`)
+- Mở **`XepPhoi.exe`**, bấm nút **`+ Thêm DXF/DWG`** (hoặc kéo thả trực tiếp file/thư mục vào bảng bên trái) để chọn các chi tiết cần tính phôi.
+- Nếu tên thư mục cha có dạng `SS400 2` (tên vật liệu + độ dày), phần mềm tự động điền sẵn **Vật liệu** (`SS400`) và **Dày (mm)** (`2`) vào bảng.
+
+![Bước 1: Chọn danh sách file chi tiết](image/screenshot_1797563982.png)
+
+### Bước 2: Kiểm tra bảng thông số, xem trước hình dạng & chọn khổ phôi
+- Kiểm tra và chỉnh sửa **Vật liệu**, **Dày (mm)**, **SL** trực tiếp trên bảng (có thể bôi đen nhiều ô rồi nhập số + **Enter**, hoặc **`Ctrl+C` / `Ctrl+V`** như Excel).
+- Khung bên phải tự động hiển thị **xem trước toàn bộ hình dạng & lỗ cắt** của từng chi tiết theo từng nhóm vật liệu/độ dày để kiểm tra nhanh trước khi xếp.
+- Ở mục **2. Khổ phôi & thông số cắt**, tick chọn 1 hoặc nhiều khổ phôi (`1220 x 2500`, `1250 x 2500`, `1500 x 3000` hoặc **`+ Thêm khổ`**), chỉnh **Mạch cắt**, **Lề bìa**, **Số bộ (`×SL`)** và **Bước xoay**.
+
+![Bước 2: Xem trước chi tiết và chọn khổ phôi](image/screenshot_1797563945.png)
+
+### Bước 3: Bấm `XẾP PHÔI & ĐẾM TẤM` & kiểm tra kết quả
+- Bấm nút xanh **`XẾP PHÔI & ĐẾM TẤM`** — thanh tiêu đề phía trên báo ngay **Tổng số tấm phôi** theo từng nhóm (ví dụ `TỔNG CỘNG: 2 TẤM PHÔI (×2 bộ) | SS400 2mm: 2 tấm (2500×1220)`).
+- Trên sơ đồ 2D bên phải có thể phóng to/thu nhỏ, quét chọn hoặc bấm chọn chi tiết để xoay/dời tay, dùng nút **`Đo (M)`** để đo kích thước thực tế, hoặc bấm **`Xuất DXF`** nếu cần lưu sơ đồ ra CAD.
+
+![Bước 3: Kết quả xếp phôi và đếm số tấm](image/screenshot_1797564024.png)
 
 ---
 
@@ -96,6 +120,7 @@ XEP PHOI/
 │   └── Models.cs               # Mô hình hình học, chi tiết, tấm phôi
 ├── assets/
 │   └── xep_phoi.ico            # Biểu tượng ứng dụng đa độ phân giải (16/32/48/256)
+├── image/                      # Ảnh chụp màn hình hướng dẫn sử dụng
 ├── tests/
 │   └── TestRunner.cs           # Bộ 17 bài kiểm tra tự động
 ├── build.ps1                   # Script biên dịch ra XepPhoi.exe

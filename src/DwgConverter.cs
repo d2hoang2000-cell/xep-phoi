@@ -10,12 +10,14 @@ namespace XepPhoi
     public class DwgConversionResult
     {
         public Dictionary<string, string> DwgToDxfMap { get; set; }
+        public Dictionary<string, double> DwgUnitScaleMap { get; set; }
         public List<string> Errors { get; set; }
         public string UsedConverter { get; set; }
 
         public DwgConversionResult()
         {
             this.DwgToDxfMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            this.DwgUnitScaleMap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             this.Errors = new List<string>();
             this.UsedConverter = "";
         }
@@ -23,6 +25,45 @@ namespace XepPhoi
 
     public static class DwgConverter
     {
+        public static double ScaleFromCadUnitVars(int insUnits, int lUnits, int measurement, bool hasMeasurement, out bool imperialHint)
+        {
+            imperialHint = (insUnits <= 0 && hasMeasurement && measurement == 0);
+            if (insUnits == 1) return 25.4;
+            if (insUnits == 2) return 304.8;
+            if (insUnits == 4) return 1.0;
+            if (insUnits == 5) return 10.0;
+            if (insUnits == 6) return 1000.0;
+            if (insUnits <= 0 && (lUnits == 3 || lUnits == 4)) return 25.4;
+            return 1.0;
+        }
+
+        public static double GetActiveCadUnitScale(out bool imperialHint)
+        {
+            imperialHint = false;
+            string[] progIds = new string[] { "Icad.Application", "AutoCAD.Application", "ZWCAD.Application" };
+            foreach (string pid in progIds)
+            {
+                try
+                {
+                    object appObj = Marshal.GetActiveObject(pid);
+                    if (appObj == null) continue;
+                    dynamic app = appObj;
+                    dynamic doc = app.ActiveDocument;
+                    if (doc == null) continue;
+                    int ins = 0;
+                    int lun = 0;
+                    int meas = 1;
+                    bool hasMeas = false;
+                    try { ins = Convert.ToInt32(doc.GetVariable("INSUNITS")); } catch { }
+                    try { lun = Convert.ToInt32(doc.GetVariable("LUNITS")); } catch { }
+                    try { meas = Convert.ToInt32(doc.GetVariable("MEASUREMENT")); hasMeas = true; } catch { }
+                    return ScaleFromCadUnitVars(ins, lun, meas, hasMeas, out imperialHint);
+                }
+                catch { }
+            }
+            return 1.0;
+        }
+
         public static string FindCadianExe()
         {
             string direct2026 = @"C:\CADian\CADian 2026 Classic\Icad.exe";
@@ -151,7 +192,30 @@ namespace XepPhoi
                     try
                     {
                         doc = docs.Open(dwg, true);
-                        doc.SaveAs(outDxf, 13);
+                        try
+                        {
+                            int ins = 0, lun = 0, meas = 1;
+                            bool hasMeas = false, impHint = false;
+                            try { ins = Convert.ToInt32(doc.GetVariable("INSUNITS")); } catch { }
+                            try { lun = Convert.ToInt32(doc.GetVariable("LUNITS")); } catch { }
+                            try { meas = Convert.ToInt32(doc.GetVariable("MEASUREMENT")); hasMeas = true; } catch { }
+                            double sc = ScaleFromCadUnitVars(ins, lun, meas, hasMeas, out impHint);
+                            if (sc > 1.01) result.DwgUnitScaleMap[dwg] = sc;
+                            else if (impHint) result.DwgUnitScaleMap[dwg] = -25.4;
+                        }
+                        catch { }
+                        int[] dxfFormats = new int[] { 61, 49, 25, 13 };
+                        bool saved = false;
+                        for (int fi = 0; fi < dxfFormats.Length && !saved; fi++)
+                        {
+                            try
+                            {
+                                doc.SaveAs(outDxf, dxfFormats[fi]);
+                                if (File.Exists(outDxf)) saved = true;
+                            }
+                            catch { }
+                        }
+                        if (!saved) doc.SaveAs(outDxf, 13);
                         doc.Close(false);
                         if (File.Exists(outDxf)) result.DwgToDxfMap[dwg] = outDxf;
                     }
@@ -173,6 +237,49 @@ namespace XepPhoi
         {
             try
             {
+                // Single-file fast path: open the DWG itself on the command line so its true HEADER ($INSUNITS, $MEASUREMENT, $LUNITS) is preserved 100%
+                if (dwgFiles.Count == 1 && File.Exists(dwgFiles[0]))
+                {
+                    string singleDwg = dwgFiles[0];
+                    string stagedSingle = Path.Combine(tempRoot, "in_single.dwg");
+                    File.Copy(singleDwg, stagedSingle, true);
+                    string outSingle = Path.Combine(tempRoot, "part_single.dxf");
+                    string lspSinglePath = Path.Combine(tempRoot, "convert_single.lsp");
+                    string scrSinglePath = Path.Combine(tempRoot, "run_single.scr");
+
+                    StringBuilder lsp1 = new StringBuilder();
+                    lsp1.AppendLine("(defun C:XP_CONV1 ( / )");
+                    lsp1.AppendLine("  (setvar \"FILEDIA\" 0)");
+                    lsp1.AppendLine("  (setvar \"CMDECHO\" 0)");
+                    lsp1.AppendLine("  (setvar \"EXPERT\" 5)");
+                    lsp1.AppendLine("  (vl-catch-all-apply '(lambda () (command \"_.DXFOUT\" \"" + outSingle.Replace("\\", "/") + "\" \"16\")))");
+                    lsp1.AppendLine("  (setvar \"FILEDIA\" 1)");
+                    lsp1.AppendLine("  (command \"_.QUIT\" \"_Y\")");
+                    lsp1.AppendLine("  (princ)");
+                    lsp1.AppendLine(")");
+                    File.WriteAllText(lspSinglePath, lsp1.ToString(), new UTF8Encoding(false));
+                    File.WriteAllText(scrSinglePath, "(load \"" + lspSinglePath.Replace("\\", "/") + "\")\r\nXP_CONV1\r\n", new UTF8Encoding(false));
+
+                    ProcessStartInfo psi1 = new ProcessStartInfo();
+                    psi1.FileName = icadExe;
+                    psi1.Arguments = "/nologo \"" + stagedSingle + "\" /b \"" + scrSinglePath + "\"";
+                    psi1.UseShellExecute = true;
+                    psi1.WindowStyle = ProcessWindowStyle.Minimized;
+                    Process proc1 = Process.Start(psi1);
+                    if (proc1 != null)
+                    {
+                        if (!proc1.WaitForExit(30000))
+                        {
+                            try { proc1.Kill(); } catch { }
+                        }
+                    }
+                    if (File.Exists(outSingle))
+                    {
+                        result.DwgToDxfMap[singleDwg] = outSingle;
+                        return true;
+                    }
+                }
+
                 string lspPath = Path.Combine(tempRoot, "convert_batch.lsp");
                 string scrPath = Path.Combine(tempRoot, "run_convert.scr");
                 Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

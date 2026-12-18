@@ -796,6 +796,45 @@ namespace XepPhoi
                 boxes.Add(PointsBBox(pl.Points));
             }
 
+            if (prims.Count == 0 && markingPrims.Count > 0)
+            {
+                foreach (object mp in markingPrims)
+                {
+                    if (mp is Line2D)
+                    {
+                        Line2D l = (Line2D)mp;
+                        prims.Add(l);
+                        boxes.Add(new double[] {
+                            Math.Min(l.Start.X, l.End.X), Math.Min(l.Start.Y, l.End.Y),
+                            Math.Max(l.Start.X, l.End.X), Math.Max(l.Start.Y, l.End.Y)
+                        });
+                    }
+                    else if (mp is Arc2D)
+                    {
+                        Arc2D a = (Arc2D)mp;
+                        prims.Add(a);
+                        boxes.Add(PointsBBox(a.ToPoints(12)));
+                    }
+                    else if (mp is Circle2D)
+                    {
+                        Circle2D c = (Circle2D)mp;
+                        prims.Add(c);
+                        boxes.Add(new double[] {
+                            c.Center.X - c.Radius, c.Center.Y - c.Radius,
+                            c.Center.X + c.Radius, c.Center.Y + c.Radius
+                        });
+                    }
+                    else if (mp is Polyline2D)
+                    {
+                        Polyline2D pl = (Polyline2D)mp;
+                        if (pl.Points == null || pl.Points.Count == 0) continue;
+                        prims.Add(pl);
+                        boxes.Add(PointsBBox(pl.Points));
+                    }
+                }
+                markingPrims.Clear();
+            }
+
             if (prims.Count == 0)
             {
                 return results;
@@ -946,8 +985,30 @@ namespace XepPhoi
                 double cw = maxX - minX;
                 double ch = maxY - minY;
                 if (cw < 5.0 && ch < 5.0) continue;
-                if (mergeDuplicates && ((cw < 12.0 && ch < 28.0) || (ch < 12.0 && cw < 28.0))) continue;
                 clusters.Add(new KeyValuePair<double[], List<int>>(new double[] { minX, minY, maxX, maxY }, indices));
+            }
+
+            if (mergeDuplicates && clusters.Count > 1)
+            {
+                bool hasLarge = false;
+                for (int i = 0; i < clusters.Count; i++)
+                {
+                    double[] cb = clusters[i].Key;
+                    if ((cb[2] - cb[0]) >= 30.0 || (cb[3] - cb[1]) >= 30.0) { hasLarge = true; break; }
+                }
+                if (hasLarge)
+                {
+                    List<KeyValuePair<double[], List<int>>> keptClusters = new List<KeyValuePair<double[], List<int>>>(clusters.Count);
+                    for (int i = 0; i < clusters.Count; i++)
+                    {
+                        double[] cb = clusters[i].Key;
+                        double cw = cb[2] - cb[0];
+                        double ch = cb[3] - cb[1];
+                        if ((cw < 12.0 && ch < 28.0) || (ch < 12.0 && cw < 28.0)) continue;
+                        keptClusters.Add(clusters[i]);
+                    }
+                    if (keptClusters.Count > 0) clusters = keptClusters;
+                }
             }
 
             // Also detect 4-line enclosing group frames after clustering
@@ -1105,7 +1166,8 @@ namespace XepPhoi
                     else if (obj is Polyline2D) { Polyline2D pl = (Polyline2D)obj; g.Polylines.Add(new Polyline2D(new List<Point2D>(pl.Points), pl.IsClosed, pl.Layer)); }
                 }
                 AnalyzeContoursAndArea(g);
-                if (!g.HasClosedContour && g.Circles.Count == 0 && (g.Lines.Count + g.Arcs.Count + g.Polylines.Count) <= 1)
+                if (!g.HasClosedContour && g.Circles.Count == 0 && (g.Lines.Count + g.Arcs.Count + g.Polylines.Count) <= 1 &&
+                    (clusters.Count > 1 || g.Width < 2.0 || g.Height < 2.0))
                 {
                     foreach (int idx in cl.Value) markingPrims.Add(prims[idx]);
                     continue;
@@ -1691,6 +1753,7 @@ namespace XepPhoi
             HashSet<string> hiddenLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<DxfPair> entitiesPairs = new List<DxfPair>();
             double unitScale = 1.0;
+            bool imperialMeasurementHint = false;
 
             int idx = 0;
             while (idx < pairs.Count)
@@ -1714,7 +1777,7 @@ namespace XepPhoi
 
                     if (sectionName == "HEADER")
                     {
-                        unitScale = ParseHeaderUnitScale(pairs, secStart, secEnd);
+                        unitScale = ParseHeaderUnitScale(pairs, secStart, secEnd, out imperialMeasurementHint);
                     }
                     else if (sectionName == "TABLES")
                     {
@@ -1735,13 +1798,136 @@ namespace XepPhoi
                 idx++;
             }
 
+            if (Math.Abs(unitScale - 1.0) < 1e-6 && imperialMeasurementHint)
+            {
+                double rawSpan = ComputeRawSpan(entitiesPairs, blocks);
+                if (rawSpan > 0.1 && rawSpan <= 240.0)
+                {
+                    unitScale = 25.4;
+                }
+            }
+
             ParseEntities(entitiesPairs, 0, entitiesPairs.Count, blocks, geom, collectedTexts, posTexts, 0, 0, unitScale, unitScale, 0, 0, topLevelInserts, layerColors, hiddenLayers);
         }
 
-        private static double ParseHeaderUnitScale(List<DxfPair> pairs, int start, int end)
+        public static double GetAppliedUnitScale(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return 1.0;
+            try
+            {
+                string[] lines = File.ReadAllLines(filePath, Encoding.UTF8);
+                List<DxfPair> pairs = new List<DxfPair>(lines.Length / 2 + 1);
+                for (int i = 0; i + 1 < lines.Length; i += 2)
+                {
+                    int code;
+                    if (int.TryParse(lines[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out code))
+                    {
+                        pairs.Add(new DxfPair(code, lines[i + 1].Trim()));
+                    }
+                }
+                double unitScale = 1.0;
+                bool imperialHint = false;
+                Dictionary<string, DxfBlock> blocks = new Dictionary<string, DxfBlock>(StringComparer.OrdinalIgnoreCase);
+                List<DxfPair> entitiesPairs = new List<DxfPair>();
+                int idx = 0;
+                while (idx < pairs.Count)
+                {
+                    if (pairs[idx].Code == 0 && string.Equals(pairs[idx].Value, "SECTION", StringComparison.OrdinalIgnoreCase))
+                    {
+                        idx++;
+                        string sectionName = "";
+                        if (idx < pairs.Count && pairs[idx].Code == 2)
+                        {
+                            sectionName = pairs[idx].Value.ToUpperInvariant();
+                            idx++;
+                        }
+                        int secStart = idx;
+                        while (idx < pairs.Count && !(pairs[idx].Code == 0 && string.Equals(pairs[idx].Value, "ENDSEC", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            idx++;
+                        }
+                        int secEnd = idx;
+                        if (sectionName == "HEADER") unitScale = ParseHeaderUnitScale(pairs, secStart, secEnd, out imperialHint);
+                        else if (sectionName == "BLOCKS") ParseBlocksSection(pairs, secStart, secEnd, blocks);
+                        else if (sectionName == "ENTITIES")
+                        {
+                            for (int k = secStart; k < secEnd; k++) entitiesPairs.Add(pairs[k]);
+                        }
+                    }
+                    idx++;
+                }
+                if (Math.Abs(unitScale - 1.0) < 1e-6 && imperialHint)
+                {
+                    double rawSpan = ComputeRawSpan(entitiesPairs, blocks);
+                    if (rawSpan > 0.1 && rawSpan <= 240.0) unitScale = 25.4;
+                }
+                return unitScale;
+            }
+            catch
+            {
+                return 1.0;
+            }
+        }
+
+        private static double ComputeRawSpan(List<DxfPair> entitiesPairs, Dictionary<string, DxfBlock> blocks)
+        {
+            double span = ComputePairsSpan(entitiesPairs);
+            if (span <= 0.1 && blocks != null && blocks.Count > 0)
+            {
+                foreach (DxfBlock blk in blocks.Values)
+                {
+                    if (blk == null || blk.EntityPairs == null) continue;
+                    double bs = ComputePairsSpan(blk.EntityPairs);
+                    if (bs > span) span = bs;
+                }
+            }
+            return span;
+        }
+
+        private static double ComputePairsSpan(List<DxfPair> pairList)
+        {
+            if (pairList == null || pairList.Count == 0) return 0.0;
+            double rMinX = double.MaxValue, rMinY = double.MaxValue;
+            double rMaxX = double.MinValue, rMaxY = double.MinValue;
+            double maxCircleDiam = 0.0;
+            string curEnt = "";
+            for (int k = 0; k < pairList.Count; k++)
+            {
+                int c = pairList[k].Code;
+                if (c == 0)
+                {
+                    curEnt = (pairList[k].Value ?? "").Trim().ToUpperInvariant();
+                }
+                else if (c == 10 || c == 11)
+                {
+                    if (curEnt == "INSERT") continue;
+                    double vx = ParseDouble(pairList[k].Value);
+                    if (vx < rMinX) rMinX = vx;
+                    if (vx > rMaxX) rMaxX = vx;
+                }
+                else if (c == 20 || c == 21)
+                {
+                    if (curEnt == "INSERT") continue;
+                    double vy = ParseDouble(pairList[k].Value);
+                    if (vy < rMinY) rMinY = vy;
+                    if (vy > rMaxY) rMaxY = vy;
+                }
+                else if (c == 40 && (curEnt == "CIRCLE" || curEnt == "ARC"))
+                {
+                    double diam = ParseDouble(pairList[k].Value) * 2.0;
+                    if (diam > maxCircleDiam) maxCircleDiam = diam;
+                }
+            }
+            double xySpan = (rMaxX >= rMinX && rMaxY >= rMinY) ? Math.Max(rMaxX - rMinX, rMaxY - rMinY) : 0.0;
+            return Math.Max(xySpan, maxCircleDiam);
+        }
+
+        private static double ParseHeaderUnitScale(List<DxfPair> pairs, int start, int end, out bool imperialMeasurementHint)
         {
             int insUnits = 0;
             int lUnits = 0;
+            int measurement = 1;
+            bool hasMeasurement = false;
             for (int i = start; i < end; i++)
             {
                 if (pairs[i].Code == 9)
@@ -1755,8 +1941,14 @@ namespace XepPhoi
                     {
                         lUnits = ParseInt(pairs[i + 1].Value);
                     }
+                    else if (varName == "$MEASUREMENT" && i + 1 < end && pairs[i + 1].Code == 70)
+                    {
+                        measurement = ParseInt(pairs[i + 1].Value);
+                        hasMeasurement = true;
+                    }
                 }
             }
+            imperialMeasurementHint = (insUnits <= 0 && hasMeasurement && measurement == 0);
             if (insUnits == 1) return 25.4;
             if (insUnits == 2) return 304.8;
             if (insUnits == 4) return 1.0;

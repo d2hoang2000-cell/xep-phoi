@@ -422,6 +422,76 @@ namespace XepPhoi
             return res;
         }
 
+        public void Scale(double factor)
+        {
+            if (factor <= 0 || double.IsNaN(factor) || double.IsInfinity(factor) || Math.Abs(factor - 1.0) < 1e-9) return;
+            foreach (Line2D l in this.Lines)
+            {
+                l.Start = new Point2D(l.Start.X * factor, l.Start.Y * factor);
+                l.End = new Point2D(l.End.X * factor, l.End.Y * factor);
+            }
+            foreach (Arc2D a in this.Arcs)
+            {
+                a.Center = new Point2D(a.Center.X * factor, a.Center.Y * factor);
+                a.Radius *= factor;
+            }
+            foreach (Circle2D c in this.Circles)
+            {
+                c.Center = new Point2D(c.Center.X * factor, c.Center.Y * factor);
+                c.Radius *= factor;
+            }
+            foreach (Polyline2D pl in this.Polylines)
+            {
+                for (int i = 0; i < pl.Points.Count; i++) pl.Points[i] = new Point2D(pl.Points[i].X * factor, pl.Points[i].Y * factor);
+            }
+            if (this.MarkingLines != null)
+            {
+                foreach (Line2D l in this.MarkingLines)
+                {
+                    l.Start = new Point2D(l.Start.X * factor, l.Start.Y * factor);
+                    l.End = new Point2D(l.End.X * factor, l.End.Y * factor);
+                }
+            }
+            if (this.MarkingArcs != null)
+            {
+                foreach (Arc2D a in this.MarkingArcs)
+                {
+                    a.Center = new Point2D(a.Center.X * factor, a.Center.Y * factor);
+                    a.Radius *= factor;
+                }
+            }
+            if (this.MarkingCircles != null)
+            {
+                foreach (Circle2D c in this.MarkingCircles)
+                {
+                    c.Center = new Point2D(c.Center.X * factor, c.Center.Y * factor);
+                    c.Radius *= factor;
+                }
+            }
+            if (this.MarkingPolylines != null)
+            {
+                foreach (Polyline2D pl in this.MarkingPolylines)
+                {
+                    for (int i = 0; i < pl.Points.Count; i++) pl.Points[i] = new Point2D(pl.Points[i].X * factor, pl.Points[i].Y * factor);
+                }
+            }
+            for (int i = 0; i < this.OuterPolygon.Count; i++) this.OuterPolygon[i] = new Point2D(this.OuterPolygon[i].X * factor, this.OuterPolygon[i].Y * factor);
+            foreach (Circle2D h in this.Holes)
+            {
+                h.Center = new Point2D(h.Center.X * factor, h.Center.Y * factor);
+                h.Radius *= factor;
+            }
+            if (this.InnerCutouts != null)
+            {
+                foreach (List<Point2D> ic in this.InnerCutouts)
+                {
+                    for (int i = 0; i < ic.Count; i++) ic[i] = new Point2D(ic[i].X * factor, ic[i].Y * factor);
+                }
+            }
+            this.NetAreaMm2 *= (factor * factor);
+            this.Normalize();
+        }
+
         public static double PolygonArea(List<Point2D> pts)
         {
             if (pts == null || pts.Count < 3) return 0;

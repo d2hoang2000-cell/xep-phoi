@@ -81,12 +81,12 @@ flowchart TD
 - **Nạp & tách chi tiết linh hoạt:**
   - Kéo thả trực tiếp hoặc chọn file **`.dxf`**, **`.dwg`**, **danh sách `.csv`**, hoặc **cả thư mục** chứa bản vẽ.
   - **`Tách nhiều CT` & `Ctrl + C` / `Ctrl + V` từ CAD:** Copy trực tiếp vùng chi tiết từ CADian / AutoCAD dán thẳng vào phần mềm hoặc tách cả bản vẽ tổng; tự nối nét rời thành biên dạng kín (**không cần Join trước**), tự nhận khung nhóm (`3 mm 5052`, `4 mm 5052`...), tự lọc layer đang tắt/chữ khung tên và tự gộp đếm số lượng chi tiết trùng nhau.
-  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`) và tự nhận diện **lỗ cắt bên trong** + **đường marking/chấn**.
+  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`), tự nhận diện **lỗ cắt bên trong** + **đường marking/chấn**, và **tự động quy đổi đơn vị hệ Inch / Feet / cm / m về `mm`** (`$INSUNITS`, `$LUNITS`, `$MEASUREMENT`).
   - Nút **`+ Nhập tay`**: thêm nhanh chi tiết hình chữ nhật khi chưa có file CAD.
   - File `.dwg` được chuyển đổi tự động qua **CADian / AutoCAD / ZWCAD đang mở**, **CADian (`Icad.exe`)**, hoặc **ODA File Converter**.
 - **Chỉnh sửa bảng nhanh như Excel:**
   - Sửa trực tiếp `Tên chi tiết`, `Vật liệu`, `Dày (mm)`, `SL` (và `Dài`/`Rộng` cho chi tiết nhập tay).
-  - Bôi đen nhiều ô cùng cột (`Vật liệu`, `Dày (mm)`, `SL`) rồi gõ giá trị mới nhấn **Enter** để áp dụng hàng loạt.
+  - Bôi đen nhiều ô cùng cột (`Vật liệu`, `Dày (mm)`, `SL`) rồi gõ giá trị mới nhấn **Enter** để áp dụng hàng loạt; menu chuột phải hỗ trợ **`Đổi hệ Inch → mm (×25.4)` / `mm → Inch (÷25.4)`** cho các file không khai báo đơn vị.
   - Hỗ trợ **`Ctrl + C` / `Ctrl + V`** sao chép/dán giữa các ô và **`Ctrl + Z` / `Ctrl + Y`** hoàn tác/làm lại.
 - **Phân nhóm & Xem trước chi tiết:**
   - Tự động nhóm theo cấu trúc **`<Vật liệu> <Độ dày>mm`** (ví dụ `SS400 2mm`, `5052-H32 1.5mm`).
@@ -134,7 +134,7 @@ XEP PHOI/
 │   └── xep_phoi.ico            # Biểu tượng ứng dụng đa độ phân giải (16/32/48/256)
 ├── image/                      # Ảnh chụp màn hình hướng dẫn sử dụng
 ├── tests/
-│   └── TestRunner.cs           # Bộ 25 bài kiểm tra tự động
+│   └── TestRunner.cs           # Bộ 28 bài kiểm tra tự động
 ├── build.ps1                   # Script biên dịch ra XepPhoi.exe
 └── XepPhoi.exe                 # File chạy độc lập (portable)
 ```

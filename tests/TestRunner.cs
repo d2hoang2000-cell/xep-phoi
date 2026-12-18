@@ -708,6 +708,38 @@ namespace XepPhoi
                 "Expected ParseMultiParts 2052.4 mm from inch DXF, got " + (inchMulti.Count > 0 ? inchMulti[0].Length : 0));
             Console.WriteLine("PASS: Inch DXF ($INSUNITS=1) scaled x25.4 to mm cleanly (2052.4x490.2)");
 
+            // 27. R12 / unitless DXF with $MEASUREMENT=0 (no $INSUNITS): small inch geometry scales x25.4, large mm stays 1:1
+            string measInchPath = Path.Combine(Path.GetTempPath(), "meas0_inch_test.dxf");
+            WriteMeasurementZeroTestDxf(measInchPath, 80.80315, 19.3);
+            PartItem measInch = DxfParser.ParseFile(measInchPath);
+            Assert(Math.Abs(measInch.Length - 2052.4) < 0.2 && Math.Abs(measInch.Width - 490.2) < 0.2,
+                "Expected 2052.4x490.2 mm from $MEASUREMENT=0 inch R12 DXF, got " + measInch.Length + "x" + measInch.Width);
+
+            string measMmPath = Path.Combine(Path.GetTempPath(), "meas0_mm_test.dxf");
+            WriteMeasurementZeroTestDxf(measMmPath, 500.0, 300.0);
+            PartItem measMm = DxfParser.ParseFile(measMmPath);
+            Assert(Math.Abs(measMm.Length - 500.0) < 0.2 && Math.Abs(measMm.Width - 300.0) < 0.2,
+                "Expected 500x300 mm preserved (not over-scaled), got " + measMm.Length + "x" + measMm.Width);
+            Console.WriteLine("PASS: R12 $MEASUREMENT=0 inch scaled x25.4 (2052.4x490.2) while large mm preserved (500x300)");
+
+            // 28. Single-circle & block-only $MEASUREMENT=0 inch scaling + GetAppliedUnitScale + Clone/Scale undo safety
+            string circMeas0Path = Path.Combine(Path.GetTempPath(), "meas0_circle_test.dxf");
+            WriteCircleMeasurementZeroTestDxf(circMeas0Path, 5.0); // R=5" -> D=10" = 254.0mm
+            PartItem circMeas0 = DxfParser.ParseFile(circMeas0Path);
+            Assert(Math.Abs(circMeas0.Length - 254.0) < 0.2 && Math.Abs(circMeas0.Width - 254.0) < 0.2,
+                "Expected 254.0x254.0 mm from R=5\" circle with $MEASUREMENT=0, got " + circMeas0.Length + "x" + circMeas0.Width);
+            Assert(Math.Abs(DxfParser.GetAppliedUnitScale(circMeas0Path) - 25.4) < 0.01,
+                "Expected GetAppliedUnitScale == 25.4 for $MEASUREMENT=0 circle DXF");
+            Assert(Math.Abs(DxfParser.GetAppliedUnitScale(measMmPath) - 1.0) < 0.01,
+                "Expected GetAppliedUnitScale == 1.0 for large mm DXF");
+
+            DxfGeometry origSnapGeom = DxfGeometry.CreateRectangle(80.8, 19.3);
+            DxfGeometry clonedScaled = origSnapGeom.Clone();
+            clonedScaled.Scale(25.4);
+            Assert(Math.Abs(origSnapGeom.Width - 80.8) < 0.05 && Math.Abs(clonedScaled.Width - 2052.32) < 0.1,
+                "Clone+Scale must preserve original geometry for Ctrl+Z undo");
+            Console.WriteLine("PASS: Circle $MEASUREMENT=0 scaling (254mm), GetAppliedUnitScale guard & Clone+Scale undo safety");
+
             Console.WriteLine("ALL TESTS PASSED");
             return 0;
         }
@@ -1067,6 +1099,26 @@ namespace XepPhoi
             sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n90\r\n4\r\n70\r\n1\r\n10\r\n0\r\n20\r\n0\r\n10\r\n80.80315\r\n20\r\n0\r\n10\r\n80.80315\r\n20\r\n19.3\r\n10\r\n0\r\n20\r\n19.3");
             // 0.5" radius hole (= 12.7mm)
             sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n10\r\n20\r\n10\r\n40\r\n0.5");
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteMeasurementZeroTestDxf(string path, double w, double h)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n$MEASUREMENT\r\n70\r\n0\r\n0\r\nENDSEC");
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\n0\r\n90\r\n4\r\n70\r\n1\r\n10\r\n0\r\n20\r\n0\r\n10\r\n" + w.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n20\r\n0\r\n10\r\n" + w.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n20\r\n" + h.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n10\r\n0\r\n20\r\n" + h.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteCircleMeasurementZeroTestDxf(string path, double radiusInch)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n$MEASUREMENT\r\n70\r\n0\r\n0\r\nENDSEC");
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n10\r\n20\r\n10\r\n40\r\n" + radiusInch.ToString(System.Globalization.CultureInfo.InvariantCulture));
             sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }

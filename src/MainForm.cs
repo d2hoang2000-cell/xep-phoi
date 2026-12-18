@@ -52,6 +52,7 @@ namespace XepPhoi
         private List<PartItem> _parts;
         private NestingSettings _settings;
         private NestingResult _lastResult;
+        private Dictionary<string, List<SheetSizeOption>> _groupSheetOverrides = new Dictionary<string, List<SheetSizeOption>>(StringComparer.OrdinalIgnoreCase);
 
         private DataGridView _dgvParts;
         private bool _suppressEvents;
@@ -74,6 +75,7 @@ namespace XepPhoi
         private bool _suppressAngleEvent;
         private PreviewCanvas _preview;
         private string[] _startupArgs;
+        private System.Windows.Forms.Timer _inboxTimer;
 
         public MainForm() : this(null)
         {
@@ -89,11 +91,23 @@ namespace XepPhoi
             this._redoStack = new List<UndoSnapshot>();
 
             BuildUi();
+            this._inboxTimer = new System.Windows.Forms.Timer();
+            this._inboxTimer.Interval = 300;
+            this._inboxTimer.Tick += delegate { PollInboxRequests(); };
+            this._inboxTimer.Start();
+
             this.Shown += delegate
             {
                 if (this._startupArgs != null && this._startupArgs.Length > 0)
                 {
-                    LoadIncomingPaths(this._startupArgs.ToList(), false);
+                    if (this._startupArgs.Length >= 2 && string.Equals(this._startupArgs[0], "--multi", StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadMultiPartFile(this._startupArgs[1], false);
+                    }
+                    else
+                    {
+                        LoadIncomingPaths(this._startupArgs.ToList(), false);
+                    }
                 }
             };
         }
@@ -261,19 +275,23 @@ namespace XepPhoi
             btnRow.Dock = DockStyle.Top;
             btnRow.Height = 38;
 
-            Button btnAdd = CreateSmallBtn("+ Thêm DXF/DWG", 4, 5, 124, Color.FromArgb(30, 100, 185), Color.White);
+            Button btnAdd = CreateSmallBtn("+ Thêm DXF", 4, 5, 102, Color.FromArgb(30, 100, 185), Color.White);
             btnAdd.Click += delegate { ImportFiles(true); };
 
-            Button btnManual = CreateSmallBtn("+ Nhập tay", 134, 5, 92, Color.FromArgb(232, 248, 236), Color.FromArgb(20, 125, 60));
+            Button btnSplit = CreateSmallBtn("Tách nhiều CT", 110, 5, 108, Color.FromArgb(228, 242, 252), Color.FromArgb(20, 82, 145));
+            btnSplit.Click += delegate { ImportMultiPartFile(); };
+
+            Button btnManual = CreateSmallBtn("+ Nhập tay", 222, 5, 84, Color.FromArgb(232, 248, 236), Color.FromArgb(20, 125, 60));
             btnManual.Click += delegate { AddManualPart(); };
 
-            Button btnDel = CreateSmallBtn("Xóa chọn", 232, 5, 88, Color.FromArgb(255, 242, 242), Color.FromArgb(180, 40, 40));
+            Button btnDel = CreateSmallBtn("Xóa chọn", 310, 5, 76, Color.FromArgb(255, 242, 242), Color.FromArgb(180, 40, 40));
             btnDel.Click += delegate { DeleteSelectedPart(); };
 
-            Button btnClear = CreateSmallBtn("Xóa hết", 326, 5, 86, Color.FromArgb(242, 244, 247), Color.FromArgb(80, 88, 100));
+            Button btnClear = CreateSmallBtn("Xóa hết", 390, 5, 72, Color.FromArgb(242, 244, 247), Color.FromArgb(80, 88, 100));
             btnClear.Click += delegate { ClearAllParts(); };
 
             btnRow.Controls.Add(btnAdd);
+            btnRow.Controls.Add(btnSplit);
             btnRow.Controls.Add(btnManual);
             btnRow.Controls.Add(btnDel);
             btnRow.Controls.Add(btnClear);
@@ -324,8 +342,15 @@ namespace XepPhoi
                 foreach (PartItem p in this._parts) p.Selected = false;
                 RefreshPartsGrid();
             };
+            ToolStripMenuItem miGroupSizes = new ToolStripMenuItem("Chọn khổ phôi riêng cho nhóm này...");
+            miGroupSizes.Click += delegate { ConfigureGroupSheetSizes(); };
+            ToolStripMenuItem miClearGroupSizes = new ToolStripMenuItem("Xóa khổ riêng (dùng khổ chung)");
+            miClearGroupSizes.Click += delegate { ClearGroupSheetSizes(); };
             gridMenu.Items.Add(miBulkThk);
             gridMenu.Items.Add(miBulkQty);
+            gridMenu.Items.Add(new ToolStripSeparator());
+            gridMenu.Items.Add(miGroupSizes);
+            gridMenu.Items.Add(miClearGroupSizes);
             gridMenu.Items.Add(new ToolStripSeparator());
             gridMenu.Items.Add(miSelAll);
             gridMenu.Items.Add(miUnSelAll);
@@ -662,6 +687,131 @@ namespace XepPhoi
             if (valid.Count > 0)
             {
                 LoadIncomingPaths(valid, this._parts.Count > 0);
+            }
+        }
+
+        private void PollInboxRequests()
+        {
+            try
+            {
+                string inboxDir = Path.Combine(Path.GetTempPath(), "XepPhoi_Inbox");
+                if (!Directory.Exists(inboxDir)) return;
+                string[] files = Directory.GetFiles(inboxDir, "req_*.txt");
+                if (files.Length == 0) return;
+                Array.Sort(files);
+
+                bool importedAny = false;
+                foreach (string req in files)
+                {
+                    string targetPath = "";
+                    try
+                    {
+                        targetPath = File.ReadAllText(req, System.Text.Encoding.UTF8).Trim().Trim('"');
+                        File.Delete(req);
+                    }
+                    catch { }
+
+                    if (!string.IsNullOrEmpty(targetPath) && File.Exists(targetPath))
+                    {
+                        LoadMultiPartFile(targetPath, true);
+                        importedAny = true;
+                    }
+                }
+
+                if (importedAny)
+                {
+                    if (this.WindowState == FormWindowState.Minimized)
+                    {
+                        this.WindowState = FormWindowState.Normal;
+                    }
+                    this.Activate();
+                }
+            }
+            catch { }
+        }
+
+        private void ImportMultiPartFile()
+        {
+            OpenFileDialog dlg = new OpenFileDialog();
+            dlg.Multiselect = false;
+            dlg.Filter = "Bản vẽ CAD chứa nhiều chi tiết (*.dxf;*.dwg)|*.dxf;*.dwg|File DXF (*.dxf)|*.dxf|File DWG (*.dwg)|*.dwg";
+            dlg.Title = "Chọn 1 file DXF/DWG chứa nhiều chi tiết để tự tách & gộp SL";
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+            LoadMultiPartFile(dlg.FileName, this._parts.Count > 0);
+        }
+
+        private void LoadMultiPartFile(string filePath, bool append)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return;
+
+            string targetDxf = filePath;
+            List<string> errors = new List<string>();
+            if (Path.GetExtension(filePath).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
+            {
+                DwgConversionResult conv = DwgConverter.ConvertBatch(new List<string> { filePath });
+                string tmpDxf;
+                if (conv.DwgToDxfMap.TryGetValue(filePath, out tmpDxf) && File.Exists(tmpDxf))
+                {
+                    targetDxf = tmpDxf;
+                }
+                else
+                {
+                    errors.AddRange(conv.Errors);
+                    if (errors.Count > 0)
+                    {
+                        MessageBox.Show(string.Join("\r\n", errors.Take(6).ToArray()), "Lỗi đọc file DWG", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    return;
+                }
+            }
+
+            try
+            {
+                List<PartItem> extracted = DxfParser.ParseMultiParts(targetDxf, "CT", 0, true);
+                if (extracted.Count == 0)
+                {
+                    MessageBox.Show("Không tìm thấy chi tiết nào trong bản vẽ đã chọn.", "Tách nhiều chi tiết", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                PushUndoState();
+                if (!append) this._parts.Clear();
+                HashSet<string> existingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (PartItem ep in this._parts)
+                {
+                    if (!string.IsNullOrEmpty(ep.Name)) existingNames.Add(ep.Name.Trim());
+                }
+                int nextCtNum = 1;
+                foreach (PartItem p in extracted)
+                {
+                    if (append && !string.IsNullOrEmpty(p.Name) &&
+                        p.Name.StartsWith("CT_", StringComparison.OrdinalIgnoreCase) &&
+                        existingNames.Contains(p.Name.Trim()))
+                    {
+                        while (existingNames.Contains(string.Format("CT_{0:00}", nextCtNum)))
+                        {
+                            nextCtNum++;
+                        }
+                        p.Name = string.Format("CT_{0:00}", nextCtNum);
+                        nextCtNum++;
+                    }
+                    if (!string.IsNullOrEmpty(p.Name)) existingNames.Add(p.Name.Trim());
+                    p.SourcePath = filePath;
+                    this._parts.Add(p);
+                }
+
+                RefreshPartsGrid();
+                if (this._lastResult == null || this._preview.IsPartGalleryMode) ShowPartsGallery(true);
+                else
+                {
+                    int totalQty = 0;
+                    foreach (PartItem p in extracted) totalQty += p.Quantity;
+                    this._lblBanner.Text = string.Format("ĐÃ NẠP THÊM: {0} mã ({1} chi tiết) — Bấm \"XẾP PHÔI && ĐẾM TẤM\" để cập nhật", extracted.Count, totalQty);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Lỗi tách chi tiết: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -1093,6 +1243,129 @@ namespace XepPhoi
             RefreshPartsGridKeepSelection(targets);
         }
 
+        private void ConfigureGroupSheetSizes()
+        {
+            List<PartItem> hl = GetHighlightedParts();
+            if (hl.Count == 0)
+            {
+                MessageBox.Show("Hãy bấm chọn 1 chi tiết thuộc nhóm Vật liệu + Độ dày muốn đặt khổ riêng.",
+                    "Khổ riêng theo nhóm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string grpLabel = NestedSheet.FormatGroupLabel(hl[0].Material, hl[0].Thickness);
+
+            Form dlg = new Form();
+            dlg.Text = "Khổ phôi riêng cho nhóm: " + grpLabel;
+            dlg.Size = new Size(340, 290);
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+
+            Label lbl = new Label();
+            lbl.Text = "Tick chọn các khổ phôi áp dụng riêng cho nhóm " + grpLabel + ":";
+            lbl.Location = new Point(14, 12);
+            lbl.Size = new Size(300, 32);
+
+            CheckedListBox clb = new CheckedListBox();
+            clb.CheckOnClick = true;
+            clb.Location = new Point(14, 48);
+            clb.Size = new Size(296, 148);
+
+            List<SheetSizeOption> curOverride = null;
+            this._groupSheetOverrides.TryGetValue(grpLabel, out curOverride);
+            HashSet<string> preChecked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (curOverride != null && curOverride.Count > 0)
+            {
+                foreach (SheetSizeOption o in curOverride) preChecked.Add(o.ToString());
+            }
+            else
+            {
+                foreach (object item in this._clbSheetSizes.CheckedItems)
+                {
+                    if (item != null) preChecked.Add(item.ToString());
+                }
+            }
+
+            foreach (object item in this._clbSheetSizes.Items)
+            {
+                if (item == null) continue;
+                string txt = item.ToString();
+                clb.Items.Add(txt, preChecked.Contains(txt));
+            }
+
+            Button btnOk = new Button();
+            btnOk.Text = "Áp dụng";
+            btnOk.DialogResult = DialogResult.OK;
+            btnOk.Location = new Point(134, 210);
+            btnOk.Size = new Size(84, 28);
+            btnOk.BackColor = Color.FromArgb(28, 145, 72);
+            btnOk.ForeColor = Color.White;
+            btnOk.FlatStyle = FlatStyle.Flat;
+
+            Button btnCancel = new Button();
+            btnCancel.Text = "Hủy";
+            btnCancel.DialogResult = DialogResult.Cancel;
+            btnCancel.Location = new Point(226, 210);
+            btnCancel.Size = new Size(84, 28);
+
+            dlg.Controls.Add(lbl);
+            dlg.Controls.Add(clb);
+            dlg.Controls.Add(btnOk);
+            dlg.Controls.Add(btnCancel);
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCancel;
+
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                List<SheetSizeOption> chosen = new List<SheetSizeOption>();
+                foreach (object item in clb.CheckedItems)
+                {
+                    SheetSizeOption opt;
+                    if (TryParseSheetSizeLabel((item ?? "").ToString(), out opt))
+                    {
+                        chosen.Add(opt);
+                    }
+                }
+                if (chosen.Count > 0)
+                {
+                    this._groupSheetOverrides[grpLabel] = chosen;
+                    this._lblBanner.Text = string.Format("ĐÃ GÁN KHỔ RIÊNG CHO [{0}]: {1} — Bấm \"XẾP PHÔI && ĐẾM TẤM\"",
+                        grpLabel, string.Join(", ", chosen.Select(s => s.ToString()).ToArray()));
+                }
+            }
+        }
+
+        private void ClearGroupSheetSizes()
+        {
+            List<PartItem> hl = GetHighlightedParts();
+            if (hl.Count == 0) return;
+            string grpLabel = NestedSheet.FormatGroupLabel(hl[0].Material, hl[0].Thickness);
+            if (this._groupSheetOverrides.Remove(grpLabel))
+            {
+                this._lblBanner.Text = string.Format("ĐÃ XÓA KHỔ RIÊNG CỦA [{0}] (dùng chung danh sách khổ phôi)", grpLabel);
+            }
+        }
+
+        private static bool TryParseSheetSizeLabel(string s, out SheetSizeOption opt)
+        {
+            opt = null;
+            if (string.IsNullOrEmpty(s)) return false;
+            string[] parts = s.Split(new char[] { 'x', 'X', '×' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2)
+            {
+                double a, b;
+                if (double.TryParse(parts[0].Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out a) &&
+                    double.TryParse(parts[1].Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out b) &&
+                    a >= 100 && b >= 100)
+                {
+                    opt = new SheetSizeOption(a, b);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void RefreshPartsGridKeepSelection(List<PartItem> keepSelected)
         {
             RefreshPartsGrid();
@@ -1202,6 +1475,14 @@ namespace XepPhoi
             runSettings.EdgeMargin = this._settings.EdgeMargin;
             runSettings.SetMultiplier = this._settings.SetMultiplier;
             runSettings.RotationStepDeg = this._settings.RotationStepDeg;
+            runSettings.GroupSheetSizes = new Dictionary<string, List<SheetSizeOption>>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, List<SheetSizeOption>> kv in this._groupSheetOverrides)
+            {
+                if (kv.Value != null && kv.Value.Count > 0)
+                {
+                    runSettings.GroupSheetSizes[kv.Key] = new List<SheetSizeOption>(kv.Value);
+                }
+            }
 
             this._isNestingRunning = true;
             if (this._btnNest != null)
@@ -1485,6 +1766,18 @@ namespace XepPhoi
                     PerformRedo();
                     return true;
                 }
+                if (keyData == (Keys.Control | Keys.V))
+                {
+                    if (TryPasteFromCadClipboard())
+                    {
+                        return true;
+                    }
+                    if (this._dgvParts.ContainsFocus)
+                    {
+                        PasteIntoGridCells();
+                        return true;
+                    }
+                }
                 if (this._dgvParts.ContainsFocus)
                 {
                     if (keyData == (Keys.Control | Keys.C))
@@ -1492,14 +1785,129 @@ namespace XepPhoi
                         CopySelectedGridCells();
                         return true;
                     }
-                    if (keyData == (Keys.Control | Keys.V))
-                    {
-                        PasteIntoGridCells();
-                        return true;
-                    }
                 }
             }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private bool TryPasteFromCadClipboard()
+        {
+            try
+            {
+                IDataObject data = Clipboard.GetDataObject();
+                if (data == null) return false;
+
+                string[] formats = data.GetFormats();
+                if (formats != null)
+                {
+                    foreach (string fmt in formats)
+                    {
+                        if (string.IsNullOrEmpty(fmt)) continue;
+                        string upper = fmt.ToUpperInvariant();
+                        if (upper.Contains("AUTOCAD") || upper.Contains("INTELLICAD") ||
+                            upper.Contains("CADIAN") || upper.Contains("ZWCAD") ||
+                            upper.Contains("DWG") || upper.Contains("DXF"))
+                        {
+                            object raw = null;
+                            try { raw = data.GetData(fmt); } catch { }
+                            byte[] bytes = ExtractClipboardBytes(raw);
+                            if (bytes != null && bytes.Length > 0)
+                            {
+                                string cadFile = TryExtractCadFileFromBytes(bytes);
+                                if (!string.IsNullOrEmpty(cadFile) && File.Exists(cadFile))
+                                {
+                                    string ext = Path.GetExtension(cadFile);
+                                    if (string.IsNullOrEmpty(ext)) ext = ".dwg";
+                                    string localCopy = Path.Combine(Path.GetTempPath(), "XepPhoi_Clip_" + DateTime.UtcNow.Ticks + ext);
+                                    File.Copy(cadFile, localCopy, true);
+                                    LoadMultiPartFile(localCopy, this._parts.Count > 0);
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (Clipboard.ContainsFileDropList())
+                {
+                    System.Collections.Specialized.StringCollection sc = Clipboard.GetFileDropList();
+                    if (sc != null && sc.Count > 0)
+                    {
+                        List<string> paths = new List<string>();
+                        foreach (string s in sc)
+                        {
+                            if (!string.IsNullOrEmpty(s)) paths.Add(s);
+                        }
+                        if (paths.Count == 1 && (paths[0].EndsWith(".dxf", StringComparison.OrdinalIgnoreCase) || paths[0].EndsWith(".dwg", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            LoadMultiPartFile(paths[0], this._parts.Count > 0);
+                            return true;
+                        }
+                        if (paths.Count > 1)
+                        {
+                            LoadIncomingPaths(paths, this._parts.Count > 0);
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static byte[] ExtractClipboardBytes(object raw)
+        {
+            if (raw == null) return null;
+            if (raw is byte[]) return (byte[])raw;
+            MemoryStream ms = raw as MemoryStream;
+            if (ms != null) return ms.ToArray();
+            Stream st = raw as Stream;
+            if (st != null)
+            {
+                using (MemoryStream copy = new MemoryStream())
+                {
+                    byte[] buf = new byte[4096];
+                    int read;
+                    while ((read = st.Read(buf, 0, buf.Length)) > 0) copy.Write(buf, 0, read);
+                    return copy.ToArray();
+                }
+            }
+            string str = raw as string;
+            if (!string.IsNullOrEmpty(str)) return System.Text.Encoding.Unicode.GetBytes(str);
+            return null;
+        }
+
+        private static string TryExtractCadFileFromBytes(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 6) return "";
+
+            // Raw DWG header ("AC10xx") embedded directly in clipboard stream
+            if (bytes[0] == 'A' && bytes[1] == 'C' && bytes[2] == '1' && bytes[3] == '0')
+            {
+                string directDwg = Path.Combine(Path.GetTempPath(), "XepPhoi_RawClip_" + DateTime.UtcNow.Ticks + ".dwg");
+                File.WriteAllBytes(directDwg, bytes);
+                return directDwg;
+            }
+
+            string pattern = @"[A-Za-z]:\\[^\x00-\x1F\r\n""<>|*?\uFFFD]+?\.(?:dwg|dxf)";
+            string[] candidatesText = new string[]
+            {
+                System.Text.Encoding.Unicode.GetString(bytes),
+                System.Text.Encoding.Default.GetString(bytes)
+            };
+
+            foreach (string txt in candidatesText)
+            {
+                System.Text.RegularExpressions.MatchCollection matches =
+                    System.Text.RegularExpressions.Regex.Matches(txt, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                foreach (System.Text.RegularExpressions.Match m in matches)
+                {
+                    string path = m.Value.Trim();
+                    if (File.Exists(path)) return path;
+                }
+            }
+
+            return "";
         }
 
         private void CopySelectedGridCells()

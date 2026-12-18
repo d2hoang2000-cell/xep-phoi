@@ -87,14 +87,18 @@ namespace XepPhoi
             string tempRoot = Path.Combine(Path.GetTempPath(), "XepPhoi_DWG_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
             Directory.CreateDirectory(tempRoot);
 
-            // Tier 1: Active COM CAD session (CADian / AutoCAD / ZWCAD)
-            if (TryConvertViaCom(dwgFiles, tempRoot, result))
+            // Tier 1: ODA File Converter (completely silent headless batch)
+            string odaExe = FindOdaExe();
+            if (!string.IsNullOrEmpty(odaExe))
             {
-                result.UsedConverter = "CAD đang mở";
-                return result;
+                if (TryConvertViaOda(odaExe, dwgFiles, tempRoot, result))
+                {
+                    result.UsedConverter = "ODA File Converter";
+                    return result;
+                }
             }
 
-            // Tier 2: CADian Icad.exe batch script
+            // Tier 2: CADian Icad.exe AutoLISP batch (isolated minimized session, no MDI _.OPEN hang)
             string cadianExe = FindCadianExe();
             if (!string.IsNullOrEmpty(cadianExe))
             {
@@ -105,15 +109,11 @@ namespace XepPhoi
                 }
             }
 
-            // Tier 3: ODA File Converter
-            string odaExe = FindOdaExe();
-            if (!string.IsNullOrEmpty(odaExe))
+            // Tier 3: Active COM CAD session (AutoCAD / ZWCAD / CADian)
+            if (TryConvertViaCom(dwgFiles, tempRoot, result))
             {
-                if (TryConvertViaOda(odaExe, dwgFiles, tempRoot, result))
-                {
-                    result.UsedConverter = "ODA File Converter";
-                    return result;
-                }
+                result.UsedConverter = "CAD đang mở";
+                return result;
             }
 
             result.Errors.Add(
@@ -173,29 +173,48 @@ namespace XepPhoi
         {
             try
             {
-                string scrPath = Path.Combine(tempRoot, "convert_dwg.scr");
-                StringBuilder sb = new StringBuilder();
+                string lspPath = Path.Combine(tempRoot, "convert_batch.lsp");
+                string scrPath = Path.Combine(tempRoot, "run_convert.scr");
                 Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                StringBuilder lsp = new StringBuilder();
+                lsp.AppendLine("(defun C:XP_CONV ( / )");
+                lsp.AppendLine("  (setvar \"FILEDIA\" 0)");
+                lsp.AppendLine("  (setvar \"CMDECHO\" 0)");
+                lsp.AppendLine("  (setvar \"INSUNITS\" 0)");
+                lsp.AppendLine("  (setvar \"EXPERT\" 5)");
 
                 int idx = 0;
                 foreach (string dwg in dwgFiles)
                 {
                     if (!File.Exists(dwg)) continue;
                     idx++;
-                    string outDxf = Path.Combine(tempRoot, string.Format("part_{0:0000}_{1}.dxf", idx, SanitizeFileName(Path.GetFileNameWithoutExtension(dwg))));
+                    string stagedDwg = Path.Combine(tempRoot, string.Format("in_{0:0000}.dwg", idx));
+                    File.Copy(dwg, stagedDwg, true);
+                    string outDxf = Path.Combine(tempRoot, string.Format("part_{0:0000}.dxf", idx));
                     expected[dwg] = outDxf;
-                    sb.AppendLine("_.OPEN \"" + dwg.Replace("\\", "/") + "\"");
-                    sb.AppendLine("_.DXFOUT \"" + outDxf.Replace("\\", "/") + "\" 16");
-                    sb.AppendLine("_.CLOSE _N");
+
+                    string inEsc = stagedDwg.Replace("\\", "/");
+                    string outEsc = outDxf.Replace("\\", "/");
+                    lsp.AppendLine("  (vl-catch-all-apply '(lambda () (command \"_.ERASE\" \"_ALL\" \"\")))");
+                    lsp.AppendLine("  (vl-catch-all-apply '(lambda () (command \"_.-INSERT\" \"*" + inEsc + "\" \"0,0,0\" \"1\" \"0\")))");
+                    lsp.AppendLine("  (vl-catch-all-apply '(lambda () (command \"_.DXFOUT\" \"" + outEsc + "\" \"16\")))");
                 }
-                sb.AppendLine("_.QUIT _Y");
-                File.WriteAllText(scrPath, sb.ToString(), Encoding.Default);
+
+                lsp.AppendLine("  (setvar \"FILEDIA\" 1)");
+                lsp.AppendLine("  (command \"_.QUIT\" \"_Y\")");
+                lsp.AppendLine("  (princ)");
+                lsp.AppendLine(")");
+                File.WriteAllText(lspPath, lsp.ToString(), new UTF8Encoding(false));
+
+                string scrContent = "(load \"" + lspPath.Replace("\\", "/") + "\")\r\nXP_CONV\r\n";
+                File.WriteAllText(scrPath, scrContent, new UTF8Encoding(false));
 
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = icadExe;
                 psi.Arguments = "/nologo /b \"" + scrPath + "\"";
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
+                psi.UseShellExecute = true;
+                psi.WindowStyle = ProcessWindowStyle.Minimized;
 
                 Process proc = Process.Start(psi);
                 if (proc != null)

@@ -62,17 +62,26 @@ flowchart TD
 
 ### Bước 3: Bấm `XẾP PHÔI & ĐẾM TẤM` & kiểm tra kết quả
 - Bấm nút xanh **`XẾP PHÔI & ĐẾM TẤM`** — thanh tiêu đề phía trên báo ngay **Tổng số tấm phôi** theo từng nhóm (ví dụ `TỔNG CỘNG: 2 TẤM PHÔI (×2 bộ) | SS400 2mm: 2 tấm (2500×1220)`).
-- Trên sơ đồ 2D bên phải có thể phóng to/thu nhỏ, quét chọn hoặc bấm chọn chi tiết để xoay/dời tay, dùng nút **`Đo (M)`** để đo kích thước thực tế, hoặc bấm **`Xuất DXF`** nếu cần lưu sơ đồ ra CAD.
+- Trên sơ đồ 2D bên phải có thể phóng to/thu nhỏ, quét chọn hoặc bấm chọn chi tiết để xoay/dời tay (hoặc kéo chuyển thẳng sang tấm khác), dùng nút **`Đo (M)`** để đo kích thước thực tế, hoặc bấm **`Xuất DXF`** nếu cần lưu sơ đồ ra CAD.
 
 ![Bước 3: Kết quả xếp phôi và đếm số tấm](image/screenshot_1797564024.png)
+
+### Tính năng nâng cao: Tách nhiều chi tiết từ 1 bản vẽ tổng & Copy/Paste trực tiếp từ CAD
+- Khi có 1 bản vẽ CAD chứa hàng chục/hàng trăm chi tiết phân theo nhiều khung vật liệu/độ dày (ví dụ `3 mm 5052`, `4 mm 5052`, `4 mm 5083`...), bạn có thể bấm **`Tách nhiều CT`** để nạp cả file, **hoặc quét chọn trực tiếp trong CADian / AutoCAD (`Ctrl + C`) rồi bấm `Ctrl + V` thẳng vào phần mềm**.
+- Phần mềm tự động nối nét rời thành biên dạng kín (**không cần Join trước**), giữ lại đường chấn/marking, tự gộp đếm các chi tiết giống nhau (kể cả khi xoay góc khác nhau), nhận vật liệu/độ dày từ khung bao và phối hợp nhiều khổ phôi cho từng nhóm.
+
+![Bản vẽ CAD tổng gồm nhiều nhóm vật liệu và chi tiết](image/screenshot_1797580664.png)
+
+![Kết quả tách và xếp phôi tự động nhiều nhóm vật liệu và nhiều khổ tôn](image/1797579177637_198104131933566501_5091050926662134333_bfc2962aeabc0153028f44efec87bcec.jpg)
 
 ---
 
 ## ✨ Tính năng nổi bật
 
-- **Nạp chi tiết linh hoạt:**
+- **Nạp & tách chi tiết linh hoạt:**
   - Kéo thả trực tiếp hoặc chọn file **`.dxf`**, **`.dwg`**, **danh sách `.csv`**, hoặc **cả thư mục** chứa bản vẽ.
-  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`) và tự nhận diện **lỗ cắt bên trong**.
+  - **`Tách nhiều CT` & `Ctrl + C` / `Ctrl + V` từ CAD:** Copy trực tiếp vùng chi tiết từ CADian / AutoCAD dán thẳng vào phần mềm hoặc tách cả bản vẽ tổng; tự nối nét rời thành biên dạng kín (**không cần Join trước**), tự nhận khung nhóm (`3 mm 5052`, `4 mm 5052`...), tự lọc layer đang tắt/chữ khung tên và tự gộp đếm số lượng chi tiết trùng nhau.
+  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`) và tự nhận diện **lỗ cắt bên trong** + **đường marking/chấn**.
   - Nút **`+ Nhập tay`**: thêm nhanh chi tiết hình chữ nhật khi chưa có file CAD.
   - File `.dwg` được chuyển đổi tự động qua **CADian / AutoCAD / ZWCAD đang mở**, **CADian (`Icad.exe`)**, hoặc **ODA File Converter**.
 - **Chỉnh sửa bảng nhanh như Excel:**
@@ -82,12 +91,13 @@ flowchart TD
 - **Phân nhóm & Xem trước chi tiết:**
   - Tự động nhóm theo cấu trúc **`<Vật liệu> <Độ dày>mm`** (ví dụ `SS400 2mm`, `5052-H32 1.5mm`).
   - Nút **`Xem chi tiết` / `Xem sơ đồ phôi`** để xem trước hình dạng và kích thước từng chi tiết theo từng nhóm trước khi xếp.
-- **Thuật toán xếp phôi True-Shape tối ưu:**
+- **Thuật toán xếp phôi True-Shape & chọn khổ thông minh:**
   - 3 khổ tiêu chuẩn mặc định (`1220 x 2500`, `1250 x 2500`, `1500 x 3000`); hỗ trợ **`+ Thêm khổ`** tùy chỉnh, **`Xóa khổ`** (`Delete`), và **tick chọn nhiều khổ** để phần mềm tự phối hợp chọn khổ lợi tôn nhất.
+  - **Quy tắc chọn khổ theo nhóm:** Chỉ dùng khổ lớn khi nhóm có chi tiết quá khổ, hoặc click chuột phải/chỉnh quy tắc chọn khổ riêng cho từng nhóm vật liệu/độ dày.
   - Tùy chỉnh **Mạch cắt (mm)**, **Lề bìa (mm)**, **Số bộ (`×SL`)** và **Bước xoay** (`90°`, `45°`, `15°`, `5°`).
   - Tự **ghép cặp xoay `180°`** úp vào nhau (quét cả 4 hướng `+X/-X/+Y/-Y`), thử đa thứ tự MaxRects, chèn khe hở & lỗ rỗng bên trong chi tiết lớn, chạy luồng nền không treo giao diện.
 - **Xuất DXF chuẩn AutoCAD R12 (`AC1009`):**
-  - Xuất tỉ lệ `1:1` (mm) gồm khung phôi, lề bìa, biên dạng chi tiết, lỗ cắt và tiêu đề từng tấm (`TAM #...`); tự hỏi xác nhận nếu trùng tên file.
+  - Xuất tỉ lệ `1:1` (mm) gồm khung phôi (`PHOI`), lề bìa (`LE_BIA`), biên dạng chi tiết (`CHI_TIET`), lỗ cắt (`LO`), **đường marking/chấn gốc (`MARKING` màu vàng)** và tiêu đề từng tấm (`TEXT`); tự căn khoảng cách hàng chống đè chữ và hỏi xác nhận nếu trùng tên file.
 
 ---
 
@@ -95,9 +105,10 @@ flowchart TD
 
 | Thao tác / Phím | Chức năng |
 | :--- | :--- |
+| **`Ctrl + V`** | Dán trực tiếp các chi tiết vừa copy (`Ctrl + C`) từ CADian / AutoCAD vào phần mềm |
 | **Kéo chuột trái (Trái → Phải)** | Quét chọn khung **xanh dương** (chọn chi tiết nằm trọn trong khung) |
 | **Kéo chuột trái (Phải → Trái)** | Quét chọn khung **xanh lá nét đứt** (chọn cả chi tiết chạm khung) |
-| **Bấm chọn rồi kéo chuột trái** | Kéo di chuyển 1 chi tiết hoặc cả cụm đang chọn (có hút dính; giữ **`Alt`** để kéo tự do) |
+| **Bấm chọn rồi kéo chuột trái** | Kéo di chuyển 1 chi tiết hoặc cả cụm đang chọn, **kéo chuyển sang tấm khác** (có hút dính; giữ **`Alt`** để kéo tự do) |
 | **`Ctrl` / `Shift` + Bấm hoặc Quét** | Chọn thêm hoặc bỏ bớt chi tiết; **`Esc`** để bỏ chọn |
 | **`R`** / **`Q`** / **`E`** | Xoay 90° / -5° / +5° (giữ **`Shift`** xoay ±1°) quanh tâm chung của cụm |
 | **`Delete`** | Xóa các chi tiết đang chọn khỏi tấm phôi (hỗ trợ **`Ctrl + Z`** hoàn tác) |
@@ -123,7 +134,7 @@ XEP PHOI/
 │   └── xep_phoi.ico            # Biểu tượng ứng dụng đa độ phân giải (16/32/48/256)
 ├── image/                      # Ảnh chụp màn hình hướng dẫn sử dụng
 ├── tests/
-│   └── TestRunner.cs           # Bộ 17 bài kiểm tra tự động
+│   └── TestRunner.cs           # Bộ 25 bài kiểm tra tự động
 ├── build.ps1                   # Script biên dịch ra XepPhoi.exe
 └── XepPhoi.exe                 # File chạy độc lập (portable)
 ```

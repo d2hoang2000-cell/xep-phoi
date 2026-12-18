@@ -92,21 +92,680 @@ namespace XepPhoi
             return part;
         }
 
+        private class GroupFrameInfo
+        {
+            public double[] BBox;
+            public string Material;
+            public double Thickness;
+        }
+
+        private class BlockInsertCandidate
+        {
+            public string BlockName;
+            public double[] WorldBBox;
+            public DxfGeometry Geometry;
+        }
+
+        private static bool IsNonCuttingLayer(string layer)
+        {
+            if (string.IsNullOrEmpty(layer)) return false;
+            string u = layer.Trim().ToUpperInvariant();
+            string[] skipTokens = new string[]
+            {
+                "DEFPOINTS", "DIM", "TEXT", "TXT", "NOTE", "ANNO",
+                "MARK", "ETCH", "SCRIBE", "BEND", "CENTER", "AXIS",
+                "FRAME", "BORDER", "TITLE", "HIDDEN", "CONSTRUCT",
+                "TANGENT", "TOOL_CENTER", "DTC_FRAME",
+                "ENGRAV", "GRAV", "KHAC", "CHU", "LOGO", "SIGN",
+                "KHUNG", "HATCH", "REF", "AUX", "GUIDE", "SKETCH",
+                "FOLD", "CREASE", "STAMP", "SCORE", "SYMBOL", "SYM",
+                "LABEL", "INFO", "TABLE", "BOM", "VIEW", "VP",
+                "SHEET", "PHU", "KHUAT", "KICH", "TAM", "DETAIL",
+                "SEC", "CUTLINE", "IV_BEND", "IV_FEATURE", "IV_ALTREP", "SW_BEND"
+            };
+            for (int i = 0; i < skipTokens.Length; i++)
+            {
+                if (u.Contains(skipTokens[i])) return true;
+            }
+            return false;
+        }
+
+        private static bool HasAnyCuttingEntity(DxfGeometry g)
+        {
+            if (g == null) return false;
+            foreach (Line2D l in g.Lines) { if (!IsNonCuttingLayer(l.Layer)) return true; }
+            foreach (Arc2D a in g.Arcs) { if (!IsNonCuttingLayer(a.Layer)) return true; }
+            foreach (Circle2D c in g.Circles) { if (!IsNonCuttingLayer(c.Layer)) return true; }
+            foreach (Polyline2D pl in g.Polylines) { if (!IsNonCuttingLayer(pl.Layer)) return true; }
+            return false;
+        }
+
+        private static bool AreAllEntitiesColor(DxfGeometry g, int colorIndex)
+        {
+            if (g == null) return false;
+            int total = 0;
+            foreach (Line2D l in g.Lines) { total++; if (l.ColorIndex != colorIndex) return false; }
+            foreach (Arc2D a in g.Arcs) { total++; if (a.ColorIndex != colorIndex) return false; }
+            foreach (Circle2D c in g.Circles) { total++; if (c.ColorIndex != colorIndex) return false; }
+            foreach (Polyline2D pl in g.Polylines) { total++; if (pl.ColorIndex != colorIndex) return false; }
+            return total > 0;
+        }
+
+        private static void SeparateMarkingFromGeometry(DxfGeometry g)
+        {
+            if (g == null) return;
+            bool hasCutting = false;
+            bool hasWhiteCutting = false;
+            foreach (Line2D l in g.Lines)
+            {
+                if (!IsNonCuttingLayer(l.Layer)) { hasCutting = true; if (l.ColorIndex == 7 || l.ColorIndex == 0) hasWhiteCutting = true; }
+            }
+            foreach (Arc2D a in g.Arcs)
+            {
+                if (!IsNonCuttingLayer(a.Layer)) { hasCutting = true; if (a.ColorIndex == 7 || a.ColorIndex == 0) hasWhiteCutting = true; }
+            }
+            foreach (Circle2D c in g.Circles)
+            {
+                if (!IsNonCuttingLayer(c.Layer)) { hasCutting = true; if (c.ColorIndex == 7 || c.ColorIndex == 0) hasWhiteCutting = true; }
+            }
+            foreach (Polyline2D pl in g.Polylines)
+            {
+                if (!IsNonCuttingLayer(pl.Layer)) { hasCutting = true; if (pl.ColorIndex == 7 || pl.ColorIndex == 0) hasWhiteCutting = true; }
+            }
+            if (!hasCutting) return;
+
+            List<Line2D> keepL = new List<Line2D>(g.Lines.Count);
+            foreach (Line2D l in g.Lines)
+            {
+                if (IsNonCuttingLayer(l.Layer) || (hasWhiteCutting && l.ColorIndex != 7 && l.ColorIndex != 0))
+                    g.MarkingLines.Add(l);
+                else keepL.Add(l);
+            }
+            g.Lines = keepL;
+
+            List<Arc2D> keepA = new List<Arc2D>(g.Arcs.Count);
+            foreach (Arc2D a in g.Arcs)
+            {
+                if (IsNonCuttingLayer(a.Layer) || (hasWhiteCutting && a.ColorIndex != 7 && a.ColorIndex != 0))
+                    g.MarkingArcs.Add(a);
+                else keepA.Add(a);
+            }
+            g.Arcs = keepA;
+
+            List<Circle2D> keepC = new List<Circle2D>(g.Circles.Count);
+            foreach (Circle2D c in g.Circles)
+            {
+                if (IsNonCuttingLayer(c.Layer) || (hasWhiteCutting && c.ColorIndex != 7 && c.ColorIndex != 0))
+                    g.MarkingCircles.Add(c);
+                else keepC.Add(c);
+            }
+            g.Circles = keepC;
+
+            List<Polyline2D> keepP = new List<Polyline2D>(g.Polylines.Count);
+            foreach (Polyline2D pl in g.Polylines)
+            {
+                if (IsNonCuttingLayer(pl.Layer) || (hasWhiteCutting && pl.ColorIndex != 7 && pl.ColorIndex != 0))
+                    g.MarkingPolylines.Add(pl);
+                else keepP.Add(pl);
+            }
+            g.Polylines = keepP;
+        }
+
+        private static void AddAllPrimitivesAsMarking(DxfGeometry src, DxfGeometry dst)
+        {
+            if (src == null || dst == null) return;
+            foreach (Line2D l in src.Lines) dst.MarkingLines.Add(l);
+            foreach (Arc2D a in src.Arcs) dst.MarkingArcs.Add(a);
+            foreach (Circle2D c in src.Circles) dst.MarkingCircles.Add(c);
+            foreach (Polyline2D pl in src.Polylines) dst.MarkingPolylines.Add(pl);
+        }
+
+        private static Point2D GetPrimitiveMidpoint(object prim)
+        {
+            if (prim is Line2D)
+            {
+                Line2D l = (Line2D)prim;
+                return new Point2D((l.Start.X + l.End.X) * 0.5, (l.Start.Y + l.End.Y) * 0.5);
+            }
+            if (prim is Arc2D)
+            {
+                Arc2D a = (Arc2D)prim;
+                double midAng = (a.StartAngleDeg + a.EndAngleDeg) * 0.5 * Math.PI / 180.0;
+                return new Point2D(a.Center.X + a.Radius * Math.Cos(midAng), a.Center.Y + a.Radius * Math.Sin(midAng));
+            }
+            if (prim is Circle2D)
+            {
+                return ((Circle2D)prim).Center;
+            }
+            if (prim is Polyline2D)
+            {
+                Polyline2D pl = (Polyline2D)prim;
+                if (pl.Points != null && pl.Points.Count > 0)
+                {
+                    double sx = 0, sy = 0;
+                    for (int i = 0; i < pl.Points.Count; i++) { sx += pl.Points[i].X; sy += pl.Points[i].Y; }
+                    return new Point2D(sx / pl.Points.Count, sy / pl.Points.Count);
+                }
+            }
+            return new Point2D(0, 0);
+        }
+
+        private static double DistToPolygonEdgesSq(Point2D p, List<Point2D> poly)
+        {
+            if (poly == null || poly.Count < 2) return double.MaxValue;
+            double best = double.MaxValue;
+            int n = poly.Count;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                double d = ClusterPtToSegDistSq(p, poly[j], poly[i]);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        private static void AttachMarkingPrimitivesToParts(List<object> markingPrims, List<PartItem> parts, List<double[]> partWorldBoxes)
+        {
+            if (markingPrims == null || markingPrims.Count == 0 || parts == null || parts.Count == 0) return;
+            for (int m = 0; m < markingPrims.Count; m++)
+            {
+                object mp = markingPrims[m];
+                Point2D mid = GetPrimitiveMidpoint(mp);
+                int bestIdx = -1;
+                double bestArea = double.MaxValue;
+                for (int p = 0; p < parts.Count && p < partWorldBoxes.Count; p++)
+                {
+                    double[] pb = partWorldBoxes[p];
+                    if (mid.X < pb[0] - 3.0 || mid.X > pb[2] + 3.0 || mid.Y < pb[1] - 3.0 || mid.Y > pb[3] + 3.0) continue;
+                    List<Point2D> poly = (parts[p].Geometry != null) ? parts[p].Geometry.OuterPolygon : null;
+                    if (poly != null && poly.Count >= 3)
+                    {
+                        Point2D localPt = new Point2D(mid.X - pb[0], mid.Y - pb[1]);
+                        if (!IsPointInsidePoly(localPt, poly) && DistToPolygonEdgesSq(localPt, poly) > 25.0) continue;
+                    }
+                    double area = (pb[2] - pb[0]) * (pb[3] - pb[1]);
+                    if (area < bestArea)
+                    {
+                        bestArea = area;
+                        bestIdx = p;
+                    }
+                }
+                if (bestIdx >= 0 && parts[bestIdx].Geometry != null)
+                {
+                    double[] pb = partWorldBoxes[bestIdx];
+                    double dx = -pb[0];
+                    double dy = -pb[1];
+                    DxfGeometry dst = parts[bestIdx].Geometry;
+                    if (mp is Line2D)
+                    {
+                        Line2D l = (Line2D)mp;
+                        dst.MarkingLines.Add(new Line2D(new Point2D(l.Start.X + dx, l.Start.Y + dy), new Point2D(l.End.X + dx, l.End.Y + dy), "MARKING"));
+                    }
+                    else if (mp is Arc2D)
+                    {
+                        Arc2D a = (Arc2D)mp;
+                        dst.MarkingArcs.Add(new Arc2D(new Point2D(a.Center.X + dx, a.Center.Y + dy), a.Radius, a.StartAngleDeg, a.EndAngleDeg, "MARKING"));
+                    }
+                    else if (mp is Circle2D)
+                    {
+                        Circle2D c = (Circle2D)mp;
+                        dst.MarkingCircles.Add(new Circle2D(new Point2D(c.Center.X + dx, c.Center.Y + dy), c.Radius, "MARKING"));
+                    }
+                    else if (mp is Polyline2D)
+                    {
+                        Polyline2D pl = (Polyline2D)mp;
+                        List<Point2D> pts = new List<Point2D>(pl.Points.Count);
+                        for (int k = 0; k < pl.Points.Count; k++) pts.Add(new Point2D(pl.Points[k].X + dx, pl.Points[k].Y + dy));
+                        dst.MarkingPolylines.Add(new Polyline2D(pts, pl.IsClosed, "MARKING"));
+                    }
+                }
+            }
+        }
+
+        private static bool IsAxisAlignedRectPolyline(Polyline2D pl, double[] fb)
+        {
+            if (pl == null || !pl.IsClosed || pl.Points == null || pl.Points.Count < 4 || pl.Points.Count > 5) return false;
+            double tol = 1.0;
+            for (int k = 0; k < pl.Points.Count; k++)
+            {
+                Point2D p = pl.Points[k];
+                bool nearX = (Math.Abs(p.X - fb[0]) <= tol || Math.Abs(p.X - fb[2]) <= tol);
+                bool nearY = (Math.Abs(p.Y - fb[1]) <= tol || Math.Abs(p.Y - fb[3]) <= tol);
+                if (!nearX || !nearY) return false;
+            }
+            return true;
+        }
+
+        private static bool IsAxisAlignedRectCluster(List<int> indices, List<object> prims, double[] fb)
+        {
+            if (indices == null || indices.Count == 0) return false;
+            if (indices.Count == 1)
+            {
+                return IsAxisAlignedRectPolyline(prims[indices[0]] as Polyline2D, fb);
+            }
+            if (indices.Count != 4) return false;
+            double tol = 1.0;
+            for (int k = 0; k < indices.Count; k++)
+            {
+                Line2D l = prims[indices[k]] as Line2D;
+                if (l == null) return false;
+                bool sNearX = (Math.Abs(l.Start.X - fb[0]) <= tol || Math.Abs(l.Start.X - fb[2]) <= tol);
+                bool sNearY = (Math.Abs(l.Start.Y - fb[1]) <= tol || Math.Abs(l.Start.Y - fb[3]) <= tol);
+                bool eNearX = (Math.Abs(l.End.X - fb[0]) <= tol || Math.Abs(l.End.X - fb[2]) <= tol);
+                bool eNearY = (Math.Abs(l.End.Y - fb[1]) <= tol || Math.Abs(l.End.Y - fb[3]) <= tol);
+                if (!sNearX || !sNearY || !eNearX || !eNearY) return false;
+            }
+            return true;
+        }
+
+        private static bool HasGroupHeaderTextInside(double[] fb, List<TextEntity> posTexts)
+        {
+            if (posTexts == null || posTexts.Count == 0) return false;
+            for (int k = 0; k < posTexts.Count; k++)
+            {
+                TextEntity te = posTexts[k];
+                if (te.X < fb[0] - 5.0 || te.X > fb[2] + 5.0 || te.Y < fb[1] - 5.0 || te.Y > fb[3] + 5.0) continue;
+                string cleaned = CleanMText(te.Text);
+                string gm;
+                double gt;
+                if (!string.IsNullOrEmpty(cleaned) && TryParseGroupHeaderText(cleaned, out gm, out gt))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static int GetPrimitiveColor(object prim)
+        {
+            if (prim is Line2D) return ((Line2D)prim).ColorIndex;
+            if (prim is Arc2D) return ((Arc2D)prim).ColorIndex;
+            if (prim is Circle2D) return ((Circle2D)prim).ColorIndex;
+            if (prim is Polyline2D) return ((Polyline2D)prim).ColorIndex;
+            return 7;
+        }
+
+        private static int ResolveEntityColor(int rawColor, string layer, Dictionary<string, int> layerColors)
+        {
+            if (rawColor > 0 && rawColor != 256) return rawColor;
+            int lc;
+            if (layerColors != null && !string.IsNullOrEmpty(layer) && layerColors.TryGetValue(layer, out lc) && lc > 0)
+            {
+                return lc;
+            }
+            return 7;
+        }
+
+        private static bool IsMeaningfulBlockName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            string n = name.Trim();
+            if (n.StartsWith("*") || n.StartsWith("A$", StringComparison.OrdinalIgnoreCase) ||
+                n.StartsWith("_") || n.StartsWith("DTC_", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            double dummy;
+            if (double.TryParse(n.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out dummy)) return false;
+            return true;
+        }
+
+        private static List<Line2D> ExtractPrimitiveSegments(object prim)
+        {
+            List<Line2D> segs = new List<Line2D>();
+            if (prim is Line2D)
+            {
+                segs.Add((Line2D)prim);
+            }
+            else if (prim is Arc2D)
+            {
+                Arc2D a = (Arc2D)prim;
+                List<Point2D> pts = a.ToPoints(12);
+                for (int i = 0; i + 1 < pts.Count; i++)
+                {
+                    segs.Add(new Line2D(pts[i], pts[i + 1], a.Layer));
+                }
+            }
+            else if (prim is Circle2D)
+            {
+                Circle2D c = (Circle2D)prim;
+                int steps = 12;
+                for (int i = 0; i < steps; i++)
+                {
+                    double a0 = (2.0 * Math.PI * i) / steps;
+                    double a1 = (2.0 * Math.PI * (i + 1)) / steps;
+                    Point2D p0 = new Point2D(c.Center.X + c.Radius * Math.Cos(a0), c.Center.Y + c.Radius * Math.Sin(a0));
+                    Point2D p1 = new Point2D(c.Center.X + c.Radius * Math.Cos(a1), c.Center.Y + c.Radius * Math.Sin(a1));
+                    segs.Add(new Line2D(p0, p1, c.Layer));
+                }
+            }
+            else if (prim is Polyline2D)
+            {
+                Polyline2D pl = (Polyline2D)prim;
+                if (pl.Points != null && pl.Points.Count >= 2)
+                {
+                    for (int i = 0; i + 1 < pl.Points.Count; i++)
+                    {
+                        segs.Add(new Line2D(pl.Points[i], pl.Points[i + 1], pl.Layer));
+                    }
+                    if (pl.IsClosed && pl.Points.Count >= 3)
+                    {
+                        segs.Add(new Line2D(pl.Points[pl.Points.Count - 1], pl.Points[0], pl.Layer));
+                    }
+                }
+            }
+            return segs;
+        }
+
+        private static bool PrimitivesActuallyTouch(List<Line2D> segsA, List<Line2D> segsB, double tol)
+        {
+            if (segsA == null || segsB == null || segsA.Count == 0 || segsB.Count == 0) return false;
+            double tolSq = tol * tol;
+            for (int i = 0; i < segsA.Count; i++)
+            {
+                Point2D a1 = segsA[i].Start;
+                Point2D a2 = segsA[i].End;
+                double aMinX = Math.Min(a1.X, a2.X) - tol;
+                double aMaxX = Math.Max(a1.X, a2.X) + tol;
+                double aMinY = Math.Min(a1.Y, a2.Y) - tol;
+                double aMaxY = Math.Max(a1.Y, a2.Y) + tol;
+
+                for (int j = 0; j < segsB.Count; j++)
+                {
+                    Point2D b1 = segsB[j].Start;
+                    Point2D b2 = segsB[j].End;
+                    if (Math.Max(b1.X, b2.X) < aMinX || Math.Min(b1.X, b2.X) > aMaxX ||
+                        Math.Max(b1.Y, b2.Y) < aMinY || Math.Min(b1.Y, b2.Y) > aMaxY)
+                    {
+                        continue;
+                    }
+                    if (ClusterSegsIntersect(a1, a2, b1, b2)) return true;
+                    if (ClusterSegDistSq(a1, a2, b1, b2) <= tolSq) return true;
+                }
+            }
+            return false;
+        }
+
+        private static Point2D GetClusterRepresentativePoint(List<int> indices, List<Line2D>[] primSegs)
+        {
+            foreach (int idx in indices)
+            {
+                List<Line2D> s = primSegs[idx];
+                if (s != null && s.Count > 0)
+                {
+                    return new Point2D((s[0].Start.X + s[0].End.X) * 0.5, (s[0].Start.Y + s[0].End.Y) * 0.5);
+                }
+            }
+            return new Point2D(0, 0);
+        }
+
+        private static List<Point2D> GetClusterOuterPolygon(List<int> indices, List<object> prims)
+        {
+            DxfGeometry tmp = new DxfGeometry();
+            foreach (int idx in indices)
+            {
+                object obj = prims[idx];
+                if (obj is Line2D) { Line2D l = (Line2D)obj; tmp.Lines.Add(new Line2D(l.Start, l.End, l.Layer)); }
+                else if (obj is Arc2D) { Arc2D a = (Arc2D)obj; tmp.Arcs.Add(new Arc2D(a.Center, a.Radius, a.StartAngleDeg, a.EndAngleDeg, a.Layer)); }
+                else if (obj is Circle2D) { Circle2D c = (Circle2D)obj; tmp.Circles.Add(new Circle2D(c.Center, c.Radius, c.Layer)); }
+                else if (obj is Polyline2D) { Polyline2D pl = (Polyline2D)obj; tmp.Polylines.Add(new Polyline2D(new List<Point2D>(pl.Points), pl.IsClosed, pl.Layer)); }
+            }
+            AnalyzeContoursAndArea(tmp);
+            return tmp.OuterPolygon;
+        }
+
+        private static bool IsPointInsidePoly(Point2D p, List<Point2D> poly)
+        {
+            bool inside = false;
+            int n = poly.Count;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                if (((poly[i].Y > p.Y) != (poly[j].Y > p.Y)) &&
+                    (p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / ((poly[j].Y - poly[i].Y) + 1e-12) + poly[i].X))
+                {
+                    inside = !inside;
+                }
+            }
+            return inside;
+        }
+
+        private static bool ClusterSegsIntersect(Point2D a1, Point2D a2, Point2D b1, Point2D b2)
+        {
+            double d1 = ClusterOrient2D(b1, b2, a1);
+            double d2 = ClusterOrient2D(b1, b2, a2);
+            double d3 = ClusterOrient2D(a1, a2, b1);
+            double d4 = ClusterOrient2D(a1, a2, b2);
+            return (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+                    ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)));
+        }
+
+        private static double ClusterOrient2D(Point2D a, Point2D b, Point2D c)
+        {
+            return (c.X - a.X) * (b.Y - a.Y) - (b.X - a.X) * (c.Y - a.Y);
+        }
+
+        private static double ClusterSegDistSq(Point2D a1, Point2D a2, Point2D b1, Point2D b2)
+        {
+            double d1 = ClusterPtToSegDistSq(a1, b1, b2);
+            double d2 = ClusterPtToSegDistSq(a2, b1, b2);
+            double d3 = ClusterPtToSegDistSq(b1, a1, a2);
+            double d4 = ClusterPtToSegDistSq(b2, a1, a2);
+            return Math.Min(Math.Min(d1, d2), Math.Min(d3, d4));
+        }
+
+        private static double ClusterPtToSegDistSq(Point2D p, Point2D a, Point2D b)
+        {
+            double dx = b.X - a.X;
+            double dy = b.Y - a.Y;
+            double lenSq = dx * dx + dy * dy;
+            if (lenSq < 1e-9)
+            {
+                double ex = p.X - a.X;
+                double ey = p.Y - a.Y;
+                return ex * ex + ey * ey;
+            }
+            double t = ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / lenSq;
+            if (t < 0) t = 0;
+            else if (t > 1) t = 1;
+            double rx = p.X - (a.X + t * dx);
+            double ry = p.Y - (a.Y + t * dy);
+            return rx * rx + ry * ry;
+        }
+
         public static List<PartItem> ParseMultiParts(string filePath, string fallbackPrefix, double defaultThickness)
+        {
+            return ParseMultiParts(filePath, fallbackPrefix, defaultThickness, false);
+        }
+
+        public static List<PartItem> ParseMultiParts(string filePath, string fallbackPrefix, double defaultThickness, bool mergeDuplicates)
         {
             List<PartItem> results = new List<PartItem>();
             DxfGeometry rawGeom = new DxfGeometry();
             List<string> rawTexts = new List<string>();
             List<TextEntity> posTexts = new List<TextEntity>();
+            List<BlockInsertCandidate> topInserts = new List<BlockInsertCandidate>();
 
-            ParseRaw(filePath, rawGeom, rawTexts, posTexts);
+            ParseRaw(filePath, rawGeom, rawTexts, posTexts, topInserts);
+
+            string prefix = string.IsNullOrEmpty(fallbackPrefix) ? "CAD" : fallbackPrefix;
+            string folderMat;
+            double fileThk = 0;
+            int fileQty = 0;
+            TryParseParentFolder(filePath, out folderMat, out fileThk);
+            if (fileThk <= 0)
+            {
+                string nmMat;
+                double t2;
+                int q2;
+                ParseFilenameMetadata(Path.GetFileNameWithoutExtension(filePath), out nmMat, out t2, out q2);
+                if (string.IsNullOrEmpty(folderMat) && !string.IsNullOrEmpty(nmMat)) folderMat = nmMat;
+                if (t2 > 0) fileThk = t2;
+                if (q2 > 0) fileQty = q2;
+            }
+
+            // Priority 1: Top-level BLOCK (INSERT) parts
+            if (topInserts.Count > 0)
+            {
+                List<BlockInsertCandidate> partBlocks = new List<BlockInsertCandidate>();
+                List<GroupFrameInfo> blkFrames = new List<GroupFrameInfo>();
+                for (int i = 0; i < topInserts.Count; i++)
+                {
+                    double[] fb = topInserts[i].WorldBBox;
+                    double fArea = (fb[2] - fb[0]) * (fb[3] - fb[1]);
+                    int enclosed = 0;
+                    for (int j = 0; j < topInserts.Count; j++)
+                    {
+                        if (i == j) continue;
+                        double[] cb = topInserts[j].WorldBBox;
+                        double cArea = (cb[2] - cb[0]) * (cb[3] - cb[1]);
+                        if (cb[0] >= fb[0] - 1.0 && cb[1] >= fb[1] - 1.0 &&
+                            cb[2] <= fb[2] + 1.0 && cb[3] <= fb[3] + 1.0 &&
+                            fArea > cArea * 1.8)
+                        {
+                            enclosed++;
+                        }
+                    }
+                    if (enclosed >= 2)
+                    {
+                        GroupFrameInfo gfi = new GroupFrameInfo();
+                        gfi.BBox = fb;
+                        gfi.Material = "";
+                        gfi.Thickness = 0;
+                        blkFrames.Add(gfi);
+                    }
+                    else
+                    {
+                        partBlocks.Add(topInserts[i]);
+                    }
+                }
+
+                if (partBlocks.Count > 0)
+                {
+                    string globalMat = "";
+                    double globalThk = 0;
+                    List<TextEntity> blkTexts = new List<TextEntity>(posTexts.Count);
+                    foreach (TextEntity te in posTexts)
+                    {
+                        string cleaned = CleanMText(te.Text);
+                        string gm;
+                        double gt;
+                        bool isHdr = false;
+                        if (!string.IsNullOrEmpty(cleaned) && TryParseGroupHeaderText(cleaned, out gm, out gt))
+                        {
+                            bool insidePart = false;
+                            foreach (BlockInsertCandidate bc in partBlocks)
+                            {
+                                double[] cb = bc.WorldBBox;
+                                if (te.X >= cb[0] && te.X <= cb[2] && te.Y >= cb[1] && te.Y <= cb[3])
+                                {
+                                    insidePart = true;
+                                    break;
+                                }
+                            }
+                            if (!insidePart)
+                            {
+                                isHdr = true;
+                                if (string.IsNullOrEmpty(globalMat) && !string.IsNullOrEmpty(gm)) globalMat = gm;
+                                if (globalThk <= 0 && gt > 0) globalThk = gt;
+                                foreach (GroupFrameInfo gfi in blkFrames)
+                                {
+                                    double[] fb = gfi.BBox;
+                                    if (te.X >= fb[0] - 5.0 && te.X <= fb[2] + 5.0 &&
+                                        te.Y >= fb[1] - 5.0 && te.Y <= fb[3] + 5.0)
+                                    {
+                                        if (string.IsNullOrEmpty(gfi.Material) && !string.IsNullOrEmpty(gm)) gfi.Material = gm;
+                                        if (gfi.Thickness <= 0 && gt > 0) gfi.Thickness = gt;
+                                    }
+                                }
+                            }
+                        }
+                        if (!isHdr) blkTexts.Add(te);
+                    }
+
+                    partBlocks = partBlocks
+                        .OrderByDescending(b => Math.Round((b.WorldBBox[1] + b.WorldBBox[3]) * 0.5 / 200.0))
+                        .ThenBy(b => b.WorldBBox[0])
+                        .ToList();
+
+                    List<bool> blkExplicit = new List<bool>(partBlocks.Count);
+                    int blkIdx = 1;
+                    foreach (BlockInsertCandidate bc in partBlocks)
+                    {
+                        PartItem part = new PartItem();
+                        part.Selected = true;
+                        part.SourcePath = filePath;
+                        part.IsManual = false;
+                        part.Geometry = bc.Geometry;
+                        part.Length = Math.Round(Math.Max(bc.Geometry.Width, bc.Geometry.Height), 1);
+                        part.Width = Math.Round(Math.Min(bc.Geometry.Width, bc.Geometry.Height), 1);
+                        part.Material = !string.IsNullOrEmpty(folderMat) ? folderMat : globalMat;
+                        part.Thickness = (fileThk > 0) ? fileThk : (globalThk > 0 ? globalThk : Math.Max(0, defaultThickness));
+                        part.Quantity = 1;
+
+                        double pcx = (bc.WorldBBox[0] + bc.WorldBBox[2]) * 0.5;
+                        double pcy = (bc.WorldBBox[1] + bc.WorldBBox[3]) * 0.5;
+                        foreach (GroupFrameInfo gfi in blkFrames)
+                        {
+                            double[] fb = gfi.BBox;
+                            if (pcx >= fb[0] && pcx <= fb[2] && pcy >= fb[1] && pcy <= fb[3])
+                            {
+                                if (string.IsNullOrEmpty(part.Material) && !string.IsNullOrEmpty(gfi.Material)) part.Material = gfi.Material;
+                                if (part.Thickness <= 0 && gfi.Thickness > 0) part.Thickness = gfi.Thickness;
+                            }
+                        }
+
+                        string detName;
+                        int detQty;
+                        double detThk;
+                        bool isExp = false;
+                        if (TryFindClusterLabel(bc.WorldBBox, blkTexts, out detName, out detQty, out detThk))
+                        {
+                            part.Name = detName;
+                            isExp = true;
+                            if (detQty > 0) part.Quantity = detQty;
+                            if (detThk > 0) part.Thickness = detThk;
+                        }
+                        else if (IsMeaningfulBlockName(bc.BlockName))
+                        {
+                            part.Name = bc.BlockName.Trim();
+                            isExp = true;
+                        }
+                        else
+                        {
+                            part.Name = string.Format("{0}_{1:00}", prefix, blkIdx);
+                        }
+
+                        blkIdx++;
+                        results.Add(part);
+                        blkExplicit.Add(isExp);
+                    }
+
+                    if (mergeDuplicates && results.Count > 1)
+                    {
+                        results = DeduplicateParts(results, blkExplicit, prefix);
+                    }
+                    return results;
+                }
+            }
+
+            // Priority 2: Loose geometry clustering (skip non-cutting layers if cutting layers exist)
+            bool hasCuttingLayer = false;
+            foreach (Line2D l in rawGeom.Lines) { if (!IsNonCuttingLayer(l.Layer)) { hasCuttingLayer = true; break; } }
+            if (!hasCuttingLayer) { foreach (Arc2D a in rawGeom.Arcs) { if (!IsNonCuttingLayer(a.Layer)) { hasCuttingLayer = true; break; } } }
+            if (!hasCuttingLayer) { foreach (Circle2D c in rawGeom.Circles) { if (!IsNonCuttingLayer(c.Layer)) { hasCuttingLayer = true; break; } } }
+            if (!hasCuttingLayer) { foreach (Polyline2D pl in rawGeom.Polylines) { if (!IsNonCuttingLayer(pl.Layer)) { hasCuttingLayer = true; break; } } }
 
             // Collect primitive bounding boxes for Union-Find clustering
             List<object> prims = new List<object>();
             List<double[]> boxes = new List<double[]>(); // minX, minY, maxX, maxY
+            List<object> markingPrims = new List<object>();
+            foreach (Line2D ml in rawGeom.MarkingLines) markingPrims.Add(ml);
+            foreach (Arc2D ma in rawGeom.MarkingArcs) markingPrims.Add(ma);
+            foreach (Circle2D mc in rawGeom.MarkingCircles) markingPrims.Add(mc);
+            foreach (Polyline2D mpl in rawGeom.MarkingPolylines) markingPrims.Add(mpl);
 
             foreach (Line2D l in rawGeom.Lines)
             {
+                if (hasCuttingLayer && IsNonCuttingLayer(l.Layer)) { markingPrims.Add(l); continue; }
                 prims.Add(l);
                 boxes.Add(new double[] {
                     Math.Min(l.Start.X, l.End.X), Math.Min(l.Start.Y, l.End.Y),
@@ -115,12 +774,14 @@ namespace XepPhoi
             }
             foreach (Arc2D a in rawGeom.Arcs)
             {
+                if (hasCuttingLayer && IsNonCuttingLayer(a.Layer)) { markingPrims.Add(a); continue; }
                 List<Point2D> pts = a.ToPoints(12);
                 prims.Add(a);
                 boxes.Add(PointsBBox(pts));
             }
             foreach (Circle2D c in rawGeom.Circles)
             {
+                if (hasCuttingLayer && IsNonCuttingLayer(c.Layer)) { markingPrims.Add(c); continue; }
                 prims.Add(c);
                 boxes.Add(new double[] {
                     c.Center.X - c.Radius, c.Center.Y - c.Radius,
@@ -130,6 +791,7 @@ namespace XepPhoi
             foreach (Polyline2D pl in rawGeom.Polylines)
             {
                 if (pl.Points == null || pl.Points.Count == 0) continue;
+                if (hasCuttingLayer && IsNonCuttingLayer(pl.Layer)) { markingPrims.Add(pl); continue; }
                 prims.Add(pl);
                 boxes.Add(PointsBBox(pl.Points));
             }
@@ -140,20 +802,113 @@ namespace XepPhoi
             }
 
             int n = prims.Count;
-            int[] parent = new int[n];
-            for (int i = 0; i < n; i++) parent[i] = i;
+            bool[] skipFramePrim = new bool[n];
+            List<GroupFrameInfo> groupFrames = new List<GroupFrameInfo>();
 
-            double tol = 2.0;
+            // Pre-clustering: detect closed axis-aligned rect frames (e.g., green outer box or labeled group frame) BEFORE Union-Find so they don't swallow parts inside
             for (int i = 0; i < n; i++)
             {
+                Polyline2D pl = prims[i] as Polyline2D;
+                if (pl == null) continue;
+                double[] fb = boxes[i];
+                if (!IsAxisAlignedRectPolyline(pl, fb)) continue;
+                double fw = fb[2] - fb[0];
+                double fh = fb[3] - fb[1];
+                double fArea = fw * fh;
+                if (fw < 200.0 || fh < 100.0 || fArea < 40000.0) continue;
+                bool isColoredOrLabeled = (pl.ColorIndex != 7 && pl.ColorIndex != 0) || HasGroupHeaderTextInside(fb, posTexts);
+                if (!isColoredOrLabeled) continue;
+
+                int enclosedParts = 0;
+                for (int j = 0; j < n; j++)
+                {
+                    if (i == j) continue;
+                    // Count closed polylines or arcs strictly inside (prevents mistaking 2 bend lines or holes in 1 part for a frame)
+                    if (!(prims[j] is Polyline2D || prims[j] is Arc2D)) continue;
+                    double[] cb = boxes[j];
+                    double cw = cb[2] - cb[0];
+                    double ch = cb[3] - cb[1];
+                    if ((cw < 10.0 && ch < 10.0) || cw * ch < 100.0) continue;
+                    if (cb[0] >= fb[0] + 1.0 && cb[1] >= fb[1] + 1.0 &&
+                        cb[2] <= fb[2] - 1.0 && cb[3] <= fb[3] - 1.0 &&
+                        fArea > cw * ch * 1.8)
+                    {
+                        enclosedParts++;
+                        if (enclosedParts >= 2) break;
+                    }
+                }
+
+                if (enclosedParts >= 2)
+                {
+                    skipFramePrim[i] = true;
+                    GroupFrameInfo gfi = new GroupFrameInfo();
+                    gfi.BBox = fb;
+                    gfi.Material = "";
+                    gfi.Thickness = 0;
+                    groupFrames.Add(gfi);
+                }
+            }
+
+            // Color filtering: when white/default (ACI 7/0) cutting contours exist, exclude colored non-frame entities (e.g., yellow marking/bend/text)
+            int whiteCount = 0;
+            int coloredCount = 0;
+            int totalNonFrame = 0;
+            bool hasWhiteClosed = false;
+            for (int i = 0; i < n; i++)
+            {
+                if (skipFramePrim[i]) continue;
+                totalNonFrame++;
+                int col = GetPrimitiveColor(prims[i]);
+                if (col == 7 || col == 0)
+                {
+                    whiteCount++;
+                    Polyline2D pl = prims[i] as Polyline2D;
+                    if ((pl != null && pl.IsClosed) || prims[i] is Circle2D)
+                    {
+                        hasWhiteClosed = true;
+                    }
+                }
+                else
+                {
+                    coloredCount++;
+                }
+            }
+            if (coloredCount > 0 && (hasWhiteClosed || (whiteCount > 0 && whiteCount * 5 >= totalNonFrame)))
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    if (skipFramePrim[i]) continue;
+                    int col = GetPrimitiveColor(prims[i]);
+                    if (col != 7 && col != 0)
+                    {
+                        skipFramePrim[i] = true;
+                        markingPrims.Add(prims[i]);
+                    }
+                }
+            }
+
+            int[] parent = new int[n];
+            List<Line2D>[] primSegs = new List<Line2D>[n];
+            for (int i = 0; i < n; i++)
+            {
+                parent[i] = i;
+                primSegs[i] = ExtractPrimitiveSegments(prims[i]);
+            }
+
+            double tol = 1.5;
+            for (int i = 0; i < n; i++)
+            {
+                if (skipFramePrim[i]) continue;
                 double[] a = boxes[i];
                 for (int j = i + 1; j < n; j++)
                 {
+                    if (skipFramePrim[j]) continue;
+                    if (Find(parent, i) == Find(parent, j)) continue;
                     double[] b = boxes[j];
-                    bool overlapOrTouch =
+                    bool bboxOverlap =
                         a[0] - tol <= b[2] && a[2] + tol >= b[0] &&
                         a[1] - tol <= b[3] && a[3] + tol >= b[1];
-                    if (overlapOrTouch)
+                    if (bboxOverlap && PrimitivesActuallyTouch(primSegs[i], primSegs[j], tol))
                     {
                         Union(parent, i, j);
                     }
@@ -163,6 +918,7 @@ namespace XepPhoi
             Dictionary<int, List<int>> clusterMap = new Dictionary<int, List<int>>();
             for (int i = 0; i < n; i++)
             {
+                if (skipFramePrim[i]) continue;
                 int root = Find(parent, i);
                 List<int> list;
                 if (!clusterMap.TryGetValue(root, out list))
@@ -187,11 +943,113 @@ namespace XepPhoi
                     if (b[2] > maxX) maxX = b[2];
                     if (b[3] > maxY) maxY = b[3];
                 }
-                if ((maxX - minX) < 5.0 && (maxY - minY) < 5.0) continue;
+                double cw = maxX - minX;
+                double ch = maxY - minY;
+                if (cw < 5.0 && ch < 5.0) continue;
+                if (mergeDuplicates && ((cw < 12.0 && ch < 28.0) || (ch < 12.0 && cw < 28.0))) continue;
                 clusters.Add(new KeyValuePair<double[], List<int>>(new double[] { minX, minY, maxX, maxY }, indices));
             }
 
-            // Merge clusters that are completely contained inside another (e.g., isolated holes or slots)
+            // Also detect 4-line enclosing group frames after clustering
+            List<TextEntity> partTexts = posTexts;
+            if (clusters.Count >= 3)
+            {
+                bool[] isFrame = new bool[clusters.Count];
+                for (int i = 0; i < clusters.Count; i++)
+                {
+                    double[] fb = clusters[i].Key;
+                    if (!IsAxisAlignedRectCluster(clusters[i].Value, prims, fb)) continue;
+                    bool clusterIsColored = false;
+                    foreach (int idx in clusters[i].Value)
+                    {
+                        int col = GetPrimitiveColor(prims[idx]);
+                        if (col != 7 && col != 0) { clusterIsColored = true; break; }
+                    }
+                    if (!clusterIsColored && !HasGroupHeaderTextInside(fb, posTexts)) continue;
+                    int enclosedCount = 0;
+                    for (int j = 0; j < clusters.Count; j++)
+                    {
+                        if (i == j) continue;
+                        if (clusters[j].Value.Count == 1 && prims[clusters[j].Value[0]] is Circle2D) continue;
+                        double[] cb = clusters[j].Key;
+                        double cw = cb[2] - cb[0];
+                        double ch = cb[3] - cb[1];
+                        if ((cw < 10.0 && ch < 10.0) || cw * ch < 100.0) continue;
+                        if (cb[0] >= fb[0] - 1.0 && cb[1] >= fb[1] - 1.0 &&
+                            cb[2] <= fb[2] + 1.0 && cb[3] <= fb[3] + 1.0 &&
+                            (fb[2] - fb[0]) * (fb[3] - fb[1]) > cw * ch * 1.8)
+                        {
+                            enclosedCount++;
+                        }
+                    }
+                    if (enclosedCount >= 2)
+                    {
+                        isFrame[i] = true;
+                    }
+                }
+
+                List<KeyValuePair<double[], List<int>>> nonFrames = new List<KeyValuePair<double[], List<int>>>();
+                for (int i = 0; i < clusters.Count; i++)
+                {
+                    if (isFrame[i])
+                    {
+                        GroupFrameInfo gfi = new GroupFrameInfo();
+                        gfi.BBox = clusters[i].Key;
+                        gfi.Material = "";
+                        gfi.Thickness = 0;
+                        groupFrames.Add(gfi);
+                    }
+                    else
+                    {
+                        nonFrames.Add(clusters[i]);
+                    }
+                }
+                clusters = nonFrames;
+            }
+
+            if (groupFrames.Count > 0)
+            {
+                    // Extract Material / Thickness from header texts inside frames (and keep them out of part label matching)
+                    List<TextEntity> filtered = new List<TextEntity>(posTexts.Count);
+                    foreach (TextEntity te in posTexts)
+                    {
+                        string cleaned = CleanMText(te.Text);
+                        string gm;
+                        double gt;
+                        bool usedAsHeader = false;
+                        if (!string.IsNullOrEmpty(cleaned) && TryParseGroupHeaderText(cleaned, out gm, out gt))
+                        {
+                            foreach (GroupFrameInfo gfi in groupFrames)
+                            {
+                                double[] fb = gfi.BBox;
+                                if (te.X >= fb[0] - 5.0 && te.X <= fb[2] + 5.0 &&
+                                    te.Y >= fb[1] - 5.0 && te.Y <= fb[3] + 5.0)
+                                {
+                                    bool insideChild = false;
+                                    foreach (KeyValuePair<double[], List<int>> cl in clusters)
+                                    {
+                                        double[] cb = cl.Key;
+                                        if (te.X >= cb[0] && te.X <= cb[2] && te.Y >= cb[1] && te.Y <= cb[3])
+                                        {
+                                            insideChild = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!insideChild || te.Y >= fb[3] - (fb[3] - fb[1]) * 0.2)
+                                    {
+                                        if (string.IsNullOrEmpty(gfi.Material) && !string.IsNullOrEmpty(gm)) gfi.Material = gm;
+                                        if (gfi.Thickness <= 0 && gt > 0) gfi.Thickness = gt;
+                                        usedAsHeader = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (!usedAsHeader) filtered.Add(te);
+                    }
+                    partTexts = filtered;
+            }
+
+            // Merge clusters that are actually inside another cluster's outer polygon (e.g., isolated holes or slots)
             bool merged = true;
             while (merged && clusters.Count > 1)
             {
@@ -199,16 +1057,22 @@ namespace XepPhoi
                 for (int i = 0; i < clusters.Count && !merged; i++)
                 {
                     double[] a = clusters[i].Key;
+                    Point2D repPt = GetClusterRepresentativePoint(clusters[i].Value, primSegs);
                     for (int j = 0; j < clusters.Count; j++)
                     {
                         if (i == j) continue;
                         double[] b = clusters[j].Key;
                         if (a[0] >= b[0] - 0.5 && a[1] >= b[1] - 0.5 && a[2] <= b[2] + 0.5 && a[3] <= b[3] + 0.5)
                         {
-                            clusters[j].Value.AddRange(clusters[i].Value);
-                            clusters.RemoveAt(i);
-                            merged = true;
-                            break;
+                            List<Point2D> hostPoly = GetClusterOuterPolygon(clusters[j].Value, prims);
+                            Point2D localRep = new Point2D(repPt.X - b[0], repPt.Y - b[1]);
+                            if (hostPoly != null && hostPoly.Count >= 3 && IsPointInsidePoly(localRep, hostPoly))
+                            {
+                                clusters[j].Value.AddRange(clusters[i].Value);
+                                clusters.RemoveAt(i);
+                                merged = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -222,20 +1086,12 @@ namespace XepPhoi
                 .ThenBy(c => c.Key[0])
                 .ToList();
 
-            string prefix = string.IsNullOrEmpty(fallbackPrefix) ? "CAD" : fallbackPrefix;
-            string dummyMat;
-            double fileThk = 0;
-            int fileQty = 0;
-            TryParseParentFolder(filePath, out dummyMat, out fileThk);
-            if (fileThk <= 0)
-            {
-                double t2;
-                int q2;
-                ParseFilenameMetadata(Path.GetFileNameWithoutExtension(filePath), out dummyMat, out t2, out q2);
-                if (t2 > 0) fileThk = t2;
-                if (q2 > 0) fileQty = q2;
-            }
-
+            List<bool> hasExplicitNames = new List<bool>();
+            List<bool> partHasClosed = new List<bool>();
+            List<bool> partInsideLabeledFrame = new List<bool>();
+            List<double> partMaxDim = new List<double>();
+            List<double[]> partWorldBoxes = new List<double[]>();
+            List<List<int>> partClusterIndices = new List<List<int>>();
             int partIdx = 1;
             foreach (KeyValuePair<double[], List<int>> cl in clusters)
             {
@@ -249,6 +1105,11 @@ namespace XepPhoi
                     else if (obj is Polyline2D) { Polyline2D pl = (Polyline2D)obj; g.Polylines.Add(new Polyline2D(new List<Point2D>(pl.Points), pl.IsClosed, pl.Layer)); }
                 }
                 AnalyzeContoursAndArea(g);
+                if (!g.HasClosedContour && g.Circles.Count == 0 && (g.Lines.Count + g.Arcs.Count + g.Polylines.Count) <= 1)
+                {
+                    foreach (int idx in cl.Value) markingPrims.Add(prims[idx]);
+                    continue;
+                }
 
                 PartItem part = new PartItem();
                 part.Selected = true;
@@ -257,29 +1118,437 @@ namespace XepPhoi
                 part.Geometry = g;
                 part.Length = Math.Round(Math.Max(g.Width, g.Height), 1);
                 part.Width = Math.Round(Math.Min(g.Width, g.Height), 1);
+                part.Material = "";
                 part.Thickness = (fileThk > 0) ? fileThk : Math.Max(0, defaultThickness);
                 part.Quantity = (clusters.Count == 1 && fileQty > 0) ? fileQty : 1;
+
+                // Apply enclosing group frame Material / Thickness if found
+                bool inLabeledFrame = false;
+                if (groupFrames.Count > 0)
+                {
+                    double pcx = (cl.Key[0] + cl.Key[2]) * 0.5;
+                    double pcy = (cl.Key[1] + cl.Key[3]) * 0.5;
+                    GroupFrameInfo bestFrame = null;
+                    double bestArea = double.MaxValue;
+                    foreach (GroupFrameInfo gfi in groupFrames)
+                    {
+                        double[] fb = gfi.BBox;
+                        if (pcx >= fb[0] && pcx <= fb[2] && pcy >= fb[1] && pcy <= fb[3])
+                        {
+                            double area = (fb[2] - fb[0]) * (fb[3] - fb[1]);
+                            if (area < bestArea)
+                            {
+                                bestArea = area;
+                                bestFrame = gfi;
+                            }
+                        }
+                    }
+                    if (bestFrame != null)
+                    {
+                        if (string.IsNullOrEmpty(part.Material) && !string.IsNullOrEmpty(bestFrame.Material))
+                        {
+                            part.Material = bestFrame.Material;
+                        }
+                        if (part.Thickness <= 0 && bestFrame.Thickness > 0)
+                        {
+                            part.Thickness = bestFrame.Thickness;
+                        }
+                        if (bestFrame.Thickness > 0 || !string.IsNullOrEmpty(bestFrame.Material))
+                        {
+                            inLabeledFrame = true;
+                        }
+                    }
+                }
 
                 // Try find closest nearby text label for this cluster
                 string detectedName;
                 int detectedQty;
                 double detectedThk;
-                if (TryFindClusterLabel(cl.Key, posTexts, out detectedName, out detectedQty, out detectedThk))
+                bool explicitName = false;
+                if (TryFindClusterLabel(cl.Key, partTexts, out detectedName, out detectedQty, out detectedThk))
                 {
                     part.Name = detectedName;
+                    explicitName = true;
                     if (detectedQty > 0) part.Quantity = detectedQty;
                     if (detectedThk > 0) part.Thickness = detectedThk;
                 }
                 else
                 {
-                    part.Name = string.Format("{0}_{1}", prefix, partIdx);
+                    part.Name = string.Format("{0}_{1:00}", prefix, partIdx);
                 }
 
                 partIdx++;
                 results.Add(part);
+                hasExplicitNames.Add(explicitName);
+                partHasClosed.Add(g.HasClosedContour);
+                partInsideLabeledFrame.Add(inLabeledFrame);
+                partMaxDim.Add(Math.Max(g.Width, g.Height));
+                partWorldBoxes.Add(cl.Key);
+                partClusterIndices.Add(cl.Value);
+            }
+
+            // Drop stray open curves/splines when at least one closed part exists, and drop small exploded title-block junk outside labeled frames
+            bool anyClosed = false;
+            int labeledCount = 0;
+            for (int i = 0; i < results.Count; i++)
+            {
+                if (partHasClosed[i]) anyClosed = true;
+                if (partInsideLabeledFrame[i]) labeledCount++;
+            }
+            if (anyClosed || labeledCount >= 2)
+            {
+                List<PartItem> kept = new List<PartItem>(results.Count);
+                List<bool> keptExp = new List<bool>(hasExplicitNames.Count);
+                List<double[]> keptBoxes = new List<double[]>(partWorldBoxes.Count);
+                for (int i = 0; i < results.Count; i++)
+                {
+                    if (anyClosed && !partHasClosed[i])
+                    {
+                        foreach (int idx in partClusterIndices[i]) markingPrims.Add(prims[idx]);
+                        continue;
+                    }
+                    if (labeledCount >= 2 && !partInsideLabeledFrame[i] &&
+                        string.IsNullOrEmpty(results[i].Material) && results[i].Thickness <= 0 &&
+                        partMaxDim[i] < 120.0)
+                    {
+                        continue;
+                    }
+                    kept.Add(results[i]);
+                    keptExp.Add(hasExplicitNames[i]);
+                    keptBoxes.Add(partWorldBoxes[i]);
+                }
+                if (kept.Count > 0)
+                {
+                    results = kept;
+                    hasExplicitNames = keptExp;
+                    partWorldBoxes = keptBoxes;
+                }
+            }
+
+            AttachMarkingPrimitivesToParts(markingPrims, results, partWorldBoxes);
+
+            if (mergeDuplicates && results.Count > 1)
+            {
+                results = DeduplicateParts(results, hasExplicitNames, prefix);
             }
 
             return results;
+        }
+
+        private static bool TryParseGroupHeaderText(string text, out string material, out double thickness)
+        {
+            material = "";
+            thickness = 0;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string s = text.Trim();
+
+            // e.g., "3 mm 5052", "3mm 5052", "2.0mm SS400"
+            Match mLead = Regex.Match(s, @"^(\d+(?:[.,]\d+)?)\s*mm\s+([A-Za-z0-9\-_]+)$", RegexOptions.IgnoreCase);
+            if (mLead.Success)
+            {
+                double t;
+                if (double.TryParse(mLead.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out t) && t > 0 && t <= 300)
+                {
+                    thickness = t;
+                    material = mLead.Groups[2].Value.Trim();
+                    return true;
+                }
+            }
+
+            // e.g., "SS400 2mm", "5052 3mm", "SS400 2"
+            Match mTrail = Regex.Match(s, @"^([A-Za-z][A-Za-z0-9\-_]*)\s+(\d+(?:[.,]\d+)?)\s*(?:mm)?$", RegexOptions.IgnoreCase);
+            if (mTrail.Success)
+            {
+                double t;
+                if (double.TryParse(mTrail.Groups[2].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out t) && t > 0 && t <= 300)
+                {
+                    material = mTrail.Groups[1].Value.Trim();
+                    thickness = t;
+                    return true;
+                }
+            }
+
+            // e.g., "3 mm"
+            Match mOnlyThk = Regex.Match(s, @"^(\d+(?:[.,]\d+)?)\s*mm$", RegexOptions.IgnoreCase);
+            if (mOnlyThk.Success)
+            {
+                double t;
+                if (double.TryParse(mOnlyThk.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out t) && t > 0 && t <= 300)
+                {
+                    thickness = t;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static List<PartItem> DeduplicateParts(List<PartItem> parts, List<bool> hasExplicitNames, string prefix)
+        {
+            List<PartItem> merged = new List<PartItem>();
+            List<bool> mergedExplicit = new List<bool>();
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                PartItem cand = parts[i];
+                bool candExplicit = (i < hasExplicitNames.Count) ? hasExplicitNames[i] : false;
+                int matchIdx = -1;
+
+                for (int m = 0; m < merged.Count; m++)
+                {
+                    PartItem existing = merged[m];
+                    if (!string.Equals((existing.Material ?? "").Trim(), (cand.Material ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Math.Abs(existing.Thickness - cand.Thickness) > 0.05) continue;
+
+                    bool bothExplicitSameName = mergedExplicit[m] && candExplicit &&
+                        string.Equals(existing.Name, cand.Name, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(existing.Length - cand.Length) <= 2.0 &&
+                        Math.Abs(existing.Width - cand.Width) <= 2.0;
+
+                    if (bothExplicitSameName || AreGeometriesCongruentByRotation(existing.Geometry, cand.Geometry))
+                    {
+                        matchIdx = m;
+                        break;
+                    }
+                }
+
+                if (matchIdx >= 0)
+                {
+                    merged[matchIdx].Quantity += cand.Quantity;
+                    if (!mergedExplicit[matchIdx] && candExplicit)
+                    {
+                        merged[matchIdx].Name = cand.Name;
+                        mergedExplicit[matchIdx] = true;
+                    }
+                }
+                else
+                {
+                    merged.Add(cand);
+                    mergedExplicit.Add(candExplicit);
+                }
+            }
+
+            int autoIdx = 1;
+            for (int i = 0; i < merged.Count; i++)
+            {
+                if (!mergedExplicit[i])
+                {
+                    merged[i].Name = string.Format("{0}_{1:00}", prefix, autoIdx);
+                    autoIdx++;
+                }
+            }
+
+            return merged;
+        }
+
+        private static bool AreGeometriesCongruentByRotation(DxfGeometry a, DxfGeometry b)
+        {
+            if (a == null || b == null) return false;
+            int holesA = (a.Holes != null) ? a.Holes.Count : 0;
+            int holesB = (b.Holes != null) ? b.Holes.Count : 0;
+            if (holesA != holesB) return false;
+
+            double maxDimA = Math.Max(a.Width, a.Height);
+            double minDimA = Math.Min(a.Width, a.Height);
+            double maxDimB = Math.Max(b.Width, b.Height);
+            double minDimB = Math.Min(b.Width, b.Height);
+            if (Math.Abs(maxDimA - maxDimB) > Math.Max(3.0, maxDimA * 0.05) &&
+                Math.Abs(a.NetAreaMm2 - b.NetAreaMm2) > Math.Max(25.0, Math.Max(a.NetAreaMm2, b.NetAreaMm2) * 0.03))
+            {
+                return false;
+            }
+
+            double areaDiff = Math.Abs(a.NetAreaMm2 - b.NetAreaMm2);
+            double areaTol = Math.Max(25.0, Math.Max(a.NetAreaMm2, b.NetAreaMm2) * 0.03);
+            if (areaDiff > areaTol) return false;
+
+            List<Point2D> polyA = a.OuterPolygon;
+            List<Point2D> polyB = b.OuterPolygon;
+            if (polyA == null || polyB == null || polyA.Count < 3 || polyB.Count < 3)
+            {
+                return Math.Abs(maxDimA - maxDimB) <= 2.0 && Math.Abs(minDimA - minDimB) <= 2.0;
+            }
+
+            double perimA = PolygonPerimeter(polyA);
+            double perimB = PolygonPerimeter(polyB);
+            if (Math.Abs(perimA - perimB) > Math.Max(10.0, Math.Max(perimA, perimB) * 0.03))
+            {
+                return false;
+            }
+
+            if (holesA > 0)
+            {
+                List<double> rA = a.Holes.Select(h => h.Radius).OrderBy(r => r).ToList();
+                List<double> rB = b.Holes.Select(h => h.Radius).OrderBy(r => r).ToList();
+                for (int i = 0; i < holesA; i++)
+                {
+                    if (Math.Abs(rA[i] - rB[i]) > 0.8) return false;
+                }
+            }
+
+            Point2D cA = PolygonCentroid(polyA);
+            Point2D cB = PolygonCentroid(polyB);
+
+            // Find longest edge of polyA
+            double longestLen = -1;
+            double longestAngA = 0;
+            for (int i = 0; i < polyA.Count; i++)
+            {
+                Point2D p1 = polyA[i];
+                Point2D p2 = polyA[(i + 1) % polyA.Count];
+                double dx = p2.X - p1.X;
+                double dy = p2.Y - p1.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len > longestLen)
+                {
+                    longestLen = len;
+                    longestAngA = Math.Atan2(dy, dx);
+                }
+            }
+
+            List<double> candAngles = new List<double>();
+            double edgeLenTol = Math.Max(2.5, longestLen * 0.06);
+            for (int i = 0; i < polyB.Count; i++)
+            {
+                Point2D p1 = polyB[i];
+                Point2D p2 = polyB[(i + 1) % polyB.Count];
+                double dx = p2.X - p1.X;
+                double dy = p2.Y - p1.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (Math.Abs(len - longestLen) <= edgeLenTol)
+                {
+                    candAngles.Add(longestAngA - Math.Atan2(dy, dx));
+                    if (candAngles.Count >= 6) break;
+                }
+            }
+
+            if (candAngles.Count == 0)
+            {
+                candAngles.Add(0.0);
+                candAngles.Add(Math.PI * 0.5);
+                candAngles.Add(Math.PI);
+                candAngles.Add(Math.PI * 1.5);
+            }
+
+            double vertTolSq = 2.5 * 2.5;
+            foreach (double rotRad in candAngles)
+            {
+                double cos = Math.Cos(rotRad);
+                double sin = Math.Sin(rotRad);
+
+                List<Point2D> rotB = new List<Point2D>(polyB.Count);
+                for (int i = 0; i < polyB.Count; i++)
+                {
+                    double dx = polyB[i].X - cB.X;
+                    double dy = polyB[i].Y - cB.Y;
+                    rotB.Add(new Point2D(cA.X + dx * cos - dy * sin, cA.Y + dx * sin + dy * cos));
+                }
+
+                bool ok = true;
+                for (int i = 0; i < rotB.Count; i++)
+                {
+                    if (MinDistToPolygonBoundarySq(rotB[i], polyA) > vertTolSq)
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+
+                for (int i = 0; i < polyA.Count; i++)
+                {
+                    if (MinDistToPolygonBoundarySq(polyA[i], rotB) > vertTolSq)
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+
+                if (holesA > 0)
+                {
+                    for (int i = 0; i < holesB; i++)
+                    {
+                        double dx = b.Holes[i].Center.X - cB.X;
+                        double dy = b.Holes[i].Center.Y - cB.Y;
+                        double rx = cA.X + dx * cos - dy * sin;
+                        double ry = cA.Y + dx * sin + dy * cos;
+                        bool matchedHole = false;
+                        for (int j = 0; j < holesA; j++)
+                        {
+                            double hdx = a.Holes[j].Center.X - rx;
+                            double hdy = a.Holes[j].Center.Y - ry;
+                            if (hdx * hdx + hdy * hdy <= vertTolSq && Math.Abs(a.Holes[j].Radius - b.Holes[i].Radius) <= 0.8)
+                            {
+                                matchedHole = true;
+                                break;
+                            }
+                        }
+                        if (!matchedHole)
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (ok) return true;
+            }
+
+            return false;
+        }
+
+        private static double PolygonPerimeter(List<Point2D> poly)
+        {
+            double p = 0;
+            for (int i = 0; i < poly.Count; i++)
+            {
+                p += poly[i].DistanceTo(poly[(i + 1) % poly.Count]);
+            }
+            return p;
+        }
+
+        private static Point2D PolygonCentroid(List<Point2D> poly)
+        {
+            double sumX = 0, sumY = 0;
+            for (int i = 0; i < poly.Count; i++)
+            {
+                sumX += poly[i].X;
+                sumY += poly[i].Y;
+            }
+            return new Point2D(sumX / poly.Count, sumY / poly.Count);
+        }
+
+        private static double MinDistToPolygonBoundarySq(Point2D p, List<Point2D> poly)
+        {
+            double best = double.MaxValue;
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                Point2D a = poly[i];
+                Point2D b = poly[(i + 1) % n];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double lenSq = dx * dx + dy * dy;
+                double dSq;
+                if (lenSq < 1e-9)
+                {
+                    double ex = p.X - a.X;
+                    double ey = p.Y - a.Y;
+                    dSq = ex * ex + ey * ey;
+                }
+                else
+                {
+                    double t = ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / lenSq;
+                    if (t < 0) t = 0;
+                    else if (t > 1) t = 1;
+                    double rx = p.X - (a.X + t * dx);
+                    double ry = p.Y - (a.Y + t * dy);
+                    dSq = rx * rx + ry * ry;
+                }
+                if (dSq < best) best = dSq;
+            }
+            return best;
         }
 
         private static bool TryFindClusterLabel(double[] bbox, List<TextEntity> texts,
@@ -392,11 +1661,17 @@ namespace XepPhoi
         {
             DxfGeometry geom = new DxfGeometry();
             ParseRaw(filePath, geom, collectedTexts, null);
+            SeparateMarkingFromGeometry(geom);
             AnalyzeContoursAndArea(geom);
             return geom;
         }
 
         private static void ParseRaw(string filePath, DxfGeometry geom, List<string> collectedTexts, List<TextEntity> posTexts)
+        {
+            ParseRaw(filePath, geom, collectedTexts, posTexts, null);
+        }
+
+        private static void ParseRaw(string filePath, DxfGeometry geom, List<string> collectedTexts, List<TextEntity> posTexts, List<BlockInsertCandidate> topLevelInserts)
         {
             string[] lines = File.ReadAllLines(filePath, Encoding.UTF8);
 
@@ -412,6 +1687,8 @@ namespace XepPhoi
             }
 
             Dictionary<string, DxfBlock> blocks = new Dictionary<string, DxfBlock>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> layerColors = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> hiddenLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<DxfPair> entitiesPairs = new List<DxfPair>();
 
             int idx = 0;
@@ -434,7 +1711,11 @@ namespace XepPhoi
                     }
                     int secEnd = idx;
 
-                    if (sectionName == "BLOCKS")
+                    if (sectionName == "TABLES")
+                    {
+                        ParseLayerTable(pairs, secStart, secEnd, layerColors, hiddenLayers);
+                    }
+                    else if (sectionName == "BLOCKS")
                     {
                         ParseBlocksSection(pairs, secStart, secEnd, blocks);
                     }
@@ -449,7 +1730,46 @@ namespace XepPhoi
                 idx++;
             }
 
-            ParseEntities(entitiesPairs, 0, entitiesPairs.Count, blocks, geom, collectedTexts, posTexts, 0, 0, 1, 1, 0, 0);
+            ParseEntities(entitiesPairs, 0, entitiesPairs.Count, blocks, geom, collectedTexts, posTexts, 0, 0, 1, 1, 0, 0, topLevelInserts, layerColors, hiddenLayers);
+        }
+
+        private static void ParseLayerTable(
+            List<DxfPair> pairs,
+            int start,
+            int end,
+            Dictionary<string, int> layerColors,
+            HashSet<string> hiddenLayers)
+        {
+            int i = start;
+            while (i < end)
+            {
+                if (pairs[i].Code == 0 && string.Equals(pairs[i].Value, "LAYER", StringComparison.OrdinalIgnoreCase))
+                {
+                    i++;
+                    string name = "";
+                    int color = 7;
+                    int flags = 0;
+                    while (i < end && pairs[i].Code != 0)
+                    {
+                        int c = pairs[i].Code;
+                        if (c == 2) name = pairs[i].Value;
+                        else if (c == 62) color = ParseInt(pairs[i].Value);
+                        else if (c == 70) flags = ParseInt(pairs[i].Value);
+                        i++;
+                    }
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        if (color < 0 || (flags & 1) != 0)
+                        {
+                            hiddenLayers.Add(name);
+                        }
+                        int absColor = Math.Abs(color);
+                        layerColors[name] = (absColor > 0) ? absColor : 7;
+                    }
+                    continue;
+                }
+                i++;
+            }
         }
 
         private static void ParseBlocksSection(List<DxfPair> pairs, int start, int end, Dictionary<string, DxfBlock> blocks)
@@ -500,7 +1820,10 @@ namespace XepPhoi
             double sx,
             double sy,
             double rotDeg,
-            int depth)
+            int depth,
+            List<BlockInsertCandidate> topLevelInserts,
+            Dictionary<string, int> layerColors,
+            HashSet<string> hiddenLayers)
         {
             if (depth > 8) return;
             double rotRad = rotDeg * Math.PI / 180.0;
@@ -535,9 +1858,11 @@ namespace XepPhoi
                 {
                     string layer = "0";
                     int flags = 0;
+                    int rawColor = 256;
                     while (i < end && pairs[i].Code != 0)
                     {
                         if (pairs[i].Code == 8) layer = pairs[i].Value;
+                        else if (pairs[i].Code == 62) rawColor = ParseInt(pairs[i].Value);
                         else if (pairs[i].Code == 70) flags = ParseInt(pairs[i].Value);
                         i++;
                     }
@@ -574,10 +1899,13 @@ namespace XepPhoi
                         }
                         i++;
                     }
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
                     List<Point2D> expanded = ExpandBulges(pts, bulges, closed);
                     if (expanded.Count >= 2)
                     {
-                        geom.Polylines.Add(new Polyline2D(expanded, closed, layer));
+                        Polyline2D pl = new Polyline2D(expanded, closed, layer);
+                        pl.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                        geom.Polylines.Add(pl);
                     }
                     continue;
                 }
@@ -591,22 +1919,28 @@ namespace XepPhoi
                 if (entType == "LINE")
                 {
                     string layer = "0";
+                    int rawColor = 256;
                     double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
                     for (int k = entStart; k < entEnd; k++)
                     {
                         int c = pairs[k].Code;
                         if (c == 8) layer = pairs[k].Value;
+                        else if (c == 62) rawColor = ParseInt(pairs[k].Value);
                         else if (c == 10) x1 = ParseDouble(pairs[k].Value);
                         else if (c == 20) y1 = ParseDouble(pairs[k].Value);
                         else if (c == 11) x2 = ParseDouble(pairs[k].Value);
                         else if (c == 21) y2 = ParseDouble(pairs[k].Value);
                     }
-                    geom.Lines.Add(new Line2D(xform(x1, y1), xform(x2, y2), layer));
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
+                    Line2D l2 = new Line2D(xform(x1, y1), xform(x2, y2), layer);
+                    l2.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                    geom.Lines.Add(l2);
                 }
                 else if (entType == "LWPOLYLINE")
                 {
                     string layer = "0";
                     int flags = 0;
+                    int rawColor = 256;
                     List<Point2D> pts = new List<Point2D>();
                     List<double> bulges = new List<double>();
                     double curX = 0;
@@ -615,6 +1949,7 @@ namespace XepPhoi
                     {
                         int c = pairs[k].Code;
                         if (c == 8) layer = pairs[k].Value;
+                        else if (c == 62) rawColor = ParseInt(pairs[k].Value);
                         else if (c == 70) flags = ParseInt(pairs[k].Value);
                         else if (c == 10)
                         {
@@ -633,6 +1968,7 @@ namespace XepPhoi
                             bulges[bulges.Count - 1] = ParseDouble(pairs[k].Value);
                         }
                     }
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
                     bool closed = (flags & 1) != 0;
                     if (!closed && pts.Count >= 3 && pts[0].DistanceTo(pts[pts.Count - 1]) < 0.01)
                     {
@@ -641,53 +1977,67 @@ namespace XepPhoi
                     List<Point2D> expanded = ExpandBulges(pts, bulges, closed);
                     if (expanded.Count >= 2)
                     {
-                        geom.Polylines.Add(new Polyline2D(expanded, closed, layer));
+                        Polyline2D pl = new Polyline2D(expanded, closed, layer);
+                        pl.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                        geom.Polylines.Add(pl);
                     }
                 }
                 else if (entType == "CIRCLE")
                 {
                     string layer = "0";
+                    int rawColor = 256;
                     double cx = 0, cy = 0, r = 0;
                     for (int k = entStart; k < entEnd; k++)
                     {
                         int c = pairs[k].Code;
                         if (c == 8) layer = pairs[k].Value;
+                        else if (c == 62) rawColor = ParseInt(pairs[k].Value);
                         else if (c == 10) cx = ParseDouble(pairs[k].Value);
                         else if (c == 20) cy = ParseDouble(pairs[k].Value);
                         else if (c == 40) r = ParseDouble(pairs[k].Value);
                     }
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
                     if (r > 0.001)
                     {
-                        geom.Circles.Add(new Circle2D(xform(cx, cy), r * avgScale, layer));
+                        Circle2D c2 = new Circle2D(xform(cx, cy), r * avgScale, layer);
+                        c2.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                        geom.Circles.Add(c2);
                     }
                 }
                 else if (entType == "ARC")
                 {
                     string layer = "0";
+                    int rawColor = 256;
                     double cx = 0, cy = 0, r = 0, sa = 0, ea = 360;
                     for (int k = entStart; k < entEnd; k++)
                     {
                         int c = pairs[k].Code;
                         if (c == 8) layer = pairs[k].Value;
+                        else if (c == 62) rawColor = ParseInt(pairs[k].Value);
                         else if (c == 10) cx = ParseDouble(pairs[k].Value);
                         else if (c == 20) cy = ParseDouble(pairs[k].Value);
                         else if (c == 40) r = ParseDouble(pairs[k].Value);
                         else if (c == 50) sa = ParseDouble(pairs[k].Value);
                         else if (c == 51) ea = ParseDouble(pairs[k].Value);
                     }
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
                     if (r > 0.001)
                     {
-                        geom.Arcs.Add(new Arc2D(xform(cx, cy), r * avgScale, sa + rotDeg, ea + rotDeg, layer));
+                        Arc2D a2 = new Arc2D(xform(cx, cy), r * avgScale, sa + rotDeg, ea + rotDeg, layer);
+                        a2.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                        geom.Arcs.Add(a2);
                     }
                 }
                 else if (entType == "ELLIPSE")
                 {
                     string layer = "0";
+                    int rawColor = 256;
                     double cx = 0, cy = 0, mx = 1, my = 0, ratio = 1, sp = 0, ep = Math.PI * 2.0;
                     for (int k = entStart; k < entEnd; k++)
                     {
                         int c = pairs[k].Code;
                         if (c == 8) layer = pairs[k].Value;
+                        else if (c == 62) rawColor = ParseInt(pairs[k].Value);
                         else if (c == 10) cx = ParseDouble(pairs[k].Value);
                         else if (c == 20) cy = ParseDouble(pairs[k].Value);
                         else if (c == 11) mx = ParseDouble(pairs[k].Value);
@@ -696,6 +2046,7 @@ namespace XepPhoi
                         else if (c == 41) sp = ParseDouble(pairs[k].Value);
                         else if (c == 42) ep = ParseDouble(pairs[k].Value);
                     }
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
                     double majLen = Math.Sqrt(mx * mx + my * my);
                     double minLen = majLen * ratio;
                     double axisAng = Math.Atan2(my, mx);
@@ -712,12 +2063,15 @@ namespace XepPhoi
                         pts.Add(xform(wx, wy));
                     }
                     bool closed = Math.Abs((ep - sp) - Math.PI * 2.0) < 0.05;
-                    geom.Polylines.Add(new Polyline2D(pts, closed, layer));
+                    Polyline2D epl = new Polyline2D(pts, closed, layer);
+                    epl.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                    geom.Polylines.Add(epl);
                 }
                 else if (entType == "SPLINE")
                 {
                     string layer = "0";
                     int flags = 0;
+                    int rawColor = 256;
                     List<Point2D> ctrlPts = new List<Point2D>();
                     List<Point2D> fitPts = new List<Point2D>();
                     double cx = 0, fx = 0;
@@ -726,16 +2080,20 @@ namespace XepPhoi
                     {
                         int c = pairs[k].Code;
                         if (c == 8) layer = pairs[k].Value;
+                        else if (c == 62) rawColor = ParseInt(pairs[k].Value);
                         else if (c == 70) flags = ParseInt(pairs[k].Value);
                         else if (c == 10) { cx = ParseDouble(pairs[k].Value); hasCx = true; }
                         else if (c == 20 && hasCx) { ctrlPts.Add(xform(cx, ParseDouble(pairs[k].Value))); hasCx = false; }
                         else if (c == 11) { fx = ParseDouble(pairs[k].Value); hasFx = true; }
                         else if (c == 21 && hasFx) { fitPts.Add(xform(fx, ParseDouble(pairs[k].Value))); hasFx = false; }
                     }
+                    if (hiddenLayers != null && !string.IsNullOrEmpty(layer) && hiddenLayers.Contains(layer)) continue;
                     List<Point2D> usePts = fitPts.Count >= 2 ? fitPts : ctrlPts;
                     if (usePts.Count >= 2)
                     {
-                        geom.Polylines.Add(new Polyline2D(usePts, (flags & 1) != 0, layer));
+                        Polyline2D spl = new Polyline2D(usePts, (flags & 1) != 0, layer);
+                        spl.ColorIndex = ResolveEntityColor(rawColor, layer, layerColors);
+                        geom.Polylines.Add(spl);
                     }
                 }
                 else if (entType == "TEXT" || entType == "MTEXT")
@@ -785,11 +2143,105 @@ namespace XepPhoi
                     {
                         DxfBlock blk = blocks[blkName];
                         Point2D insertWorld = xform(ix - blk.BasePoint.X * isx, iy - blk.BasePoint.Y * isy);
-                        ParseEntities(blk.EntityPairs, 0, blk.EntityPairs.Count, blocks, geom, texts, posTexts,
-                            insertWorld.X, insertWorld.Y, sx * isx, sy * isy, rotDeg + irot, depth + 1);
+                        if (depth == 0 && topLevelInserts != null)
+                        {
+                            if (IsNonCuttingLayer(blkName)) continue;
+                            DxfGeometry blkGeom = new DxfGeometry();
+                            ParseEntities(blk.EntityPairs, 0, blk.EntityPairs.Count, blocks, blkGeom, texts, posTexts,
+                                insertWorld.X, insertWorld.Y, sx * isx, sy * isy, rotDeg + irot, depth + 1, null, layerColors, hiddenLayers);
+                            if (!HasAnyCuttingEntity(blkGeom))
+                            {
+                                AddAllPrimitivesAsMarking(blkGeom, geom);
+                                continue;
+                            }
+                            bool allYellow = AreAllEntitiesColor(blkGeom, 2);
+                            double[] wb = ComputeGeometryWorldBBox(blkGeom);
+                            if (wb != null)
+                            {
+                                if (!allYellow) SeparateMarkingFromGeometry(blkGeom);
+                                AnalyzeContoursAndArea(blkGeom);
+                                if (((wb[2] - wb[0]) >= 15.0 || (wb[3] - wb[1]) >= 15.0) && blkGeom.HasClosedContour && !allYellow)
+                                {
+                                    BlockInsertCandidate bic = new BlockInsertCandidate();
+                                    bic.BlockName = blkName;
+                                    bic.WorldBBox = wb;
+                                    bic.Geometry = blkGeom;
+                                    topLevelInserts.Add(bic);
+                                }
+                                else if (!allYellow && (blkGeom.HasClosedContour || (blkGeom.Lines.Count + blkGeom.Arcs.Count + blkGeom.Polylines.Count) >= 2))
+                                {
+                                    MergeGeometryInto(blkGeom, geom);
+                                }
+                                else
+                                {
+                                    AddAllPrimitivesAsMarking(blkGeom, geom);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            ParseEntities(blk.EntityPairs, 0, blk.EntityPairs.Count, blocks, geom, texts, posTexts,
+                                insertWorld.X, insertWorld.Y, sx * isx, sy * isy, rotDeg + irot, depth + 1, null, layerColors, hiddenLayers);
+                        }
                     }
                 }
             }
+        }
+
+        private static double[] ComputeGeometryWorldBBox(DxfGeometry g)
+        {
+            if (g == null) return null;
+            double minX = double.MaxValue, minY = double.MaxValue;
+            double maxX = double.MinValue, maxY = double.MinValue;
+            bool any = false;
+
+            foreach (Line2D l in g.Lines)
+            {
+                if (l.Start.X < minX) minX = l.Start.X; if (l.Start.Y < minY) minY = l.Start.Y;
+                if (l.Start.X > maxX) maxX = l.Start.X; if (l.Start.Y > maxY) maxY = l.Start.Y;
+                if (l.End.X < minX) minX = l.End.X; if (l.End.Y < minY) minY = l.End.Y;
+                if (l.End.X > maxX) maxX = l.End.X; if (l.End.Y > maxY) maxY = l.End.Y;
+                any = true;
+            }
+            foreach (Arc2D a in g.Arcs)
+            {
+                List<Point2D> pts = a.ToPoints(12);
+                foreach (Point2D p in pts)
+                {
+                    if (p.X < minX) minX = p.X; if (p.Y < minY) minY = p.Y;
+                    if (p.X > maxX) maxX = p.X; if (p.Y > maxY) maxY = p.Y;
+                    any = true;
+                }
+            }
+            foreach (Circle2D c in g.Circles)
+            {
+                if (c.Center.X - c.Radius < minX) minX = c.Center.X - c.Radius;
+                if (c.Center.Y - c.Radius < minY) minY = c.Center.Y - c.Radius;
+                if (c.Center.X + c.Radius > maxX) maxX = c.Center.X + c.Radius;
+                if (c.Center.Y + c.Radius > maxY) maxY = c.Center.Y + c.Radius;
+                any = true;
+            }
+            foreach (Polyline2D pl in g.Polylines)
+            {
+                if (pl.Points == null) continue;
+                foreach (Point2D p in pl.Points)
+                {
+                    if (p.X < minX) minX = p.X; if (p.Y < minY) minY = p.Y;
+                    if (p.X > maxX) maxX = p.X; if (p.Y > maxY) maxY = p.Y;
+                    any = true;
+                }
+            }
+            if (!any) return null;
+            return new double[] { minX, minY, maxX, maxY };
+        }
+
+        private static void MergeGeometryInto(DxfGeometry src, DxfGeometry dst)
+        {
+            if (src == null || dst == null) return;
+            dst.Lines.AddRange(src.Lines);
+            dst.Arcs.AddRange(src.Arcs);
+            dst.Circles.AddRange(src.Circles);
+            dst.Polylines.AddRange(src.Polylines);
         }
 
         private static List<Point2D> ExpandBulges(List<Point2D> pts, List<double> bulges, bool closed)
@@ -867,9 +2319,10 @@ namespace XepPhoi
             };
 
             // 1. Check closed LWPOLYLINE / POLYLINE entities
+            double polyCloseTol = Math.Max(1.5, Math.Min(10.0, Math.Max(geom.Width, geom.Height) * 0.003));
             foreach (Polyline2D pl in geom.Polylines)
             {
-                if (pl.Points.Count >= 3 && (pl.IsClosed || pl.Points[0].DistanceTo(pl.Points[pl.Points.Count - 1]) < 0.5))
+                if (pl.Points.Count >= 3 && (pl.IsClosed || pl.Points[0].DistanceTo(pl.Points[pl.Points.Count - 1]) <= polyCloseTol))
                 {
                     if (!coversOuter(pl.Points)) continue;
                     double a = Math.Abs(DxfGeometry.PolygonArea(pl.Points));
@@ -910,6 +2363,8 @@ namespace XepPhoi
                 }
             }
 
+            geom.HasClosedContour = (bestPoly != null && bestPoly.Count >= 3) || (outerCircle != null);
+
             // 4. Concave Raster Boundary-Trace Fallback (handles T-junctions, bend lines, and small gaps)
             if (bestPoly == null || bestPoly.Count < 3)
             {
@@ -919,6 +2374,10 @@ namespace XepPhoi
                     bestPoly = traced;
                     bestArea = Math.Abs(DxfGeometry.PolygonArea(traced));
                     outerCircle = null;
+                    if ((geom.Lines.Count + geom.Arcs.Count + geom.Polylines.Count + geom.Circles.Count) >= 3)
+                    {
+                        geom.HasClosedContour = true;
+                    }
                 }
             }
 

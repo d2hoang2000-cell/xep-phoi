@@ -1065,8 +1065,8 @@ namespace XepPhoi
             {
                 using (Font f = new Font("Segoe UI", 12, FontStyle.Regular))
                 using (Brush b = new SolidBrush(Color.FromArgb(165, 178, 195)))
+                using (StringFormat sf = new StringFormat())
                 {
-                    StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
                     g.DrawString("Kéo thả file DXF / DWG vào đây hoặc bấm \"Chọn DXF/DWG\" / \"+ Nhập tay\"\nrồi nhấn \"XẾP PHÔI & ĐẾM TẤM\".",
@@ -1097,10 +1097,15 @@ namespace XepPhoi
                 // Draw left-side thickness row badges
                 DrawRowBadges(g, this._sheetRowBadges);
 
-                StringFormat hdrSf = new StringFormat(StringFormatFlags.NoWrap);
+                using (StringFormat hdrSf = new StringFormat(StringFormatFlags.NoWrap))
+                using (StringFormat partSf = new StringFormat())
+                {
                 hdrSf.Trimming = StringTrimming.EllipsisCharacter;
                 hdrSf.LineAlignment = StringAlignment.Far;
+                partSf.Alignment = StringAlignment.Center;
+                partSf.LineAlignment = StringAlignment.Center;
 
+                // Pass 1: Draw all sheet backgrounds, headers, borders, and margins first
                 for (int i = 0; i < sheets.Count; i++)
                 {
                     NestedSheet s = sheets[i];
@@ -1139,14 +1144,26 @@ namespace XepPhoi
                             g.DrawRectangle(marginPen, pTL.X + m, pTL.Y + m, sw - m * 2, sh - m * 2);
                         }
                     }
+                }
 
-                    foreach (PlacedPart pp in s.PlacedParts)
+                // Pass 2: Draw unselected parts across all sheets, then selected/dragged parts on top
+                for (int drawSelected = 0; drawSelected < 2; drawSelected++)
+                {
+                    bool wantSelected = (drawSelected == 1);
+                    for (int i = 0; i < sheets.Count; i++)
                     {
-                        double worldBaseX = o.X + pp.X;
-                        double worldBaseY = o.Y + (s.SheetWidth - pp.Y - pp.PlacedWidth);
+                        NestedSheet s = sheets[i];
+                        Point2D o = this._sheetOrigins[i];
 
-                        bool isSel = this._selectedParts.Contains(pp);
-                        Color baseColor = GetPartColor(pp.DisplayName);
+                        foreach (PlacedPart pp in s.PlacedParts)
+                        {
+                            bool isSel = this._selectedParts.Contains(pp);
+                            if (isSel != wantSelected) continue;
+
+                            double worldBaseX = o.X + pp.X;
+                            double worldBaseY = o.Y + (s.SheetWidth - pp.Y - pp.PlacedWidth);
+
+                            Color baseColor = GetPartColor(pp.DisplayName);
                         Brush fBrush = pp.HasOverlap
                             ? ovFill
                             : (isSel ? selFill : new SolidBrush(Color.FromArgb(54, baseColor)));
@@ -1292,24 +1309,29 @@ namespace XepPhoi
                         if (boxW > 32 && boxH > 16)
                         {
                             PointF rp = WorldToScreen(worldBaseX, worldBaseY);
-                            StringFormat sf = new StringFormat();
-                            sf.Alignment = StringAlignment.Center;
-                            sf.LineAlignment = StringAlignment.Center;
                             if (boxW > 64 && boxH > 34)
                             {
                                 string label = string.Format("{0}\n{1:0}×{2:0}", pp.DisplayName, pp.PlacedLength, pp.PlacedWidth);
-                                g.DrawString(label, dimFont, whiteBrush, new RectangleF(rp.X, rp.Y, boxW, boxH), sf);
+                                g.DrawString(label, dimFont, whiteBrush, new RectangleF(rp.X, rp.Y, boxW, boxH), partSf);
                             }
                             else
                             {
-                                g.DrawString(pp.DisplayName, partFont, whiteBrush, new RectangleF(rp.X, rp.Y, boxW, boxH), sf);
+                                g.DrawString(pp.DisplayName, partFont, whiteBrush, new RectangleF(rp.X, rp.Y, boxW, boxH), partSf);
                             }
                         }
                     }
+                }
+                }
+                }
 
-                    // Draw cyan dashed snap guide lines while dragging on this sheet
-                    if (this._isDraggingPart && object.ReferenceEquals(s, this._selectedSheet) && (this._hasSnapX || this._hasSnapY))
+                // Draw cyan dashed snap guide lines while dragging on the active sheet
+                if (this._isDraggingPart && this._selectedSheet != null && (this._hasSnapX || this._hasSnapY))
+                {
+                    int selSheetIdx = sheets.IndexOf(this._selectedSheet);
+                    if (selSheetIdx >= 0 && selSheetIdx < this._sheetOrigins.Count)
                     {
+                        NestedSheet s = this._selectedSheet;
+                        Point2D o = this._sheetOrigins[selSheetIdx];
                         using (Pen snapPen = new Pen(Color.FromArgb(200, 0, 235, 255), 1.2f))
                         {
                             snapPen.DashStyle = DashStyle.Dash;
@@ -1418,10 +1440,12 @@ namespace XepPhoi
                             RectangleF badgeRect = new RectangleF(mx, my, sz.Width + 14f, sz.Height + 6f);
                             g.FillRectangle(badgeBg, badgeRect);
                             g.DrawRectangle(badgeBorder, badgeRect.X, badgeRect.Y, badgeRect.Width, badgeRect.Height);
-                            StringFormat msf = new StringFormat();
-                            msf.Alignment = StringAlignment.Center;
-                            msf.LineAlignment = StringAlignment.Center;
-                            g.DrawString(measLabel, measFont, badgeText, badgeRect, msf);
+                            using (StringFormat msf = new StringFormat())
+                            {
+                                msf.Alignment = StringAlignment.Center;
+                                msf.LineAlignment = StringAlignment.Center;
+                                g.DrawString(measLabel, measFont, badgeText, badgeRect, msf);
+                            }
                         }
                     }
                 }
@@ -1439,8 +1463,8 @@ namespace XepPhoi
             using (Font fBig = new Font("Segoe UI", 10.5f, FontStyle.Bold))
             using (Font fMid = new Font("Segoe UI", 9.0f, FontStyle.Bold))
             using (Font fSmall = new Font("Segoe UI", 8.0f, FontStyle.Regular))
+            using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
             {
-                StringFormat sf = new StringFormat(StringFormatFlags.NoWrap);
                 sf.Alignment = StringAlignment.Center;
                 sf.LineAlignment = StringAlignment.Center;
                 sf.Trimming = StringTrimming.EllipsisCharacter;
@@ -1478,8 +1502,8 @@ namespace XepPhoi
             {
                 using (Font f = new Font("Segoe UI", 12, FontStyle.Regular))
                 using (Brush b = new SolidBrush(Color.FromArgb(165, 178, 195)))
+                using (StringFormat sf = new StringFormat())
                 {
-                    StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
                     g.DrawString("Kéo thả file DXF / DWG vào đây hoặc bấm \"+ Thêm DXF/DWG\" / \"+ Nhập tay\"\nđể xem trước hình dạng chi tiết trước khi xếp phôi.",
@@ -1500,8 +1524,8 @@ namespace XepPhoi
             using (Brush whiteBrush = new SolidBrush(Color.FromArgb(238, 244, 250)))
             using (Brush subBrush = new SolidBrush(Color.FromArgb(175, 194, 216)))
             using (Brush yellowBrush = new SolidBrush(Color.FromArgb(255, 222, 92)))
+            using (StringFormat lineSf = new StringFormat(StringFormatFlags.NoWrap))
             {
-                StringFormat lineSf = new StringFormat(StringFormatFlags.NoWrap);
                 lineSf.Trimming = StringTrimming.EllipsisCharacter;
                 lineSf.LineAlignment = StringAlignment.Center;
 
@@ -1958,6 +1982,66 @@ namespace XepPhoi
                             this._selectedSheet = null;
                             if (this.SelectedPartChanged != null) this.SelectedPartChanged(this, EventArgs.Empty);
                         }
+                    }
+                }
+            }
+
+            if (this._isDraggingPart && this._selectedSheet != null && this._selectedParts.Count > 0)
+            {
+                List<NestedSheet> sheets = GetVisibleSheets();
+                int srcIdx = sheets.IndexOf(this._selectedSheet);
+                if (srcIdx >= 0 && srcIdx < this._sheetOrigins.Count)
+                {
+                    NestedSheet srcSheet = this._selectedSheet;
+                    Point2D srcO = this._sheetOrigins[srcIdx];
+
+                    double sumCx = 0.0;
+                    double sumCy = 0.0;
+                    for (int k = 0; k < this._selectedParts.Count; k++)
+                    {
+                        PlacedPart pp = this._selectedParts[k];
+                        sumCx += srcO.X + pp.X + pp.PlacedLength * 0.5;
+                        sumCy += srcO.Y + (srcSheet.SheetWidth - pp.Y - pp.PlacedWidth * 0.5);
+                    }
+                    double avgCx = sumCx / this._selectedParts.Count;
+                    double avgCy = sumCy / this._selectedParts.Count;
+
+                    NestedSheet dstSheet = null;
+                    Point2D dstO = new Point2D(0.0, 0.0);
+                    for (int i = 0; i < sheets.Count && i < this._sheetOrigins.Count; i++)
+                    {
+                        if (object.ReferenceEquals(sheets[i], srcSheet)) continue;
+                        Point2D o = this._sheetOrigins[i];
+                        if (avgCx >= o.X && avgCx <= o.X + sheets[i].SheetLength &&
+                            avgCy >= o.Y && avgCy <= o.Y + sheets[i].SheetWidth)
+                        {
+                            dstSheet = sheets[i];
+                            dstO = o;
+                            break;
+                        }
+                    }
+
+                    if (dstSheet != null)
+                    {
+                        if (!this._dragTransformNotified && this.BeforeTransform != null)
+                        {
+                            this.BeforeTransform(this, EventArgs.Empty);
+                            this._dragTransformNotified = true;
+                        }
+                        for (int k = 0; k < this._selectedParts.Count; k++)
+                        {
+                            PlacedPart pp = this._selectedParts[k];
+                            double worldX = srcO.X + pp.X;
+                            double worldBottomY = srcO.Y + (srcSheet.SheetWidth - pp.Y);
+                            pp.X = Math.Round(worldX - dstO.X, 1);
+                            pp.Y = Math.Round(dstSheet.SheetWidth - (worldBottomY - dstO.Y), 1);
+                            srcSheet.PlacedParts.Remove(pp);
+                            dstSheet.PlacedParts.Add(pp);
+                        }
+                        this._selectedSheet = dstSheet;
+                        CheckOverlaps(srcSheet);
+                        CheckOverlaps(dstSheet);
+                        if (this.PartsDeleted != null) this.PartsDeleted(this, EventArgs.Empty);
                     }
                 }
             }

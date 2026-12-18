@@ -73,16 +73,17 @@ namespace XepPhoi
             WritePair(sb, 40, "0.0");
             WritePair(sb, 0, "ENDTAB");
 
-            // LAYER table (exact count = 6)
+            // LAYER table (exact count = 7)
             WritePair(sb, 0, "TABLE");
             WritePair(sb, 2, "LAYER");
-            WritePair(sb, 70, "6");
+            WritePair(sb, 70, "7");
             WriteLayer(sb, "0", 7);
             WriteLayer(sb, "PHOI", 1);      // Red
             WriteLayer(sb, "LE_BIA", 8);    // Gray
             WriteLayer(sb, "CHI_TIET", 3);  // Green
             WriteLayer(sb, "LO", 2);        // Yellow
             WriteLayer(sb, "TEXT", 2);      // Yellow
+            WriteLayer(sb, "MARKING", 2);   // Yellow
             WritePair(sb, 0, "ENDTAB");
 
             // STYLE table
@@ -123,9 +124,9 @@ namespace XepPhoi
                 }
 
                 string headerText = s.GetHeaderTitleAscii();
-                double maxHByWidth = (s.SheetLength * 0.92) / Math.Max(10.0, headerText.Length * 0.95);
-                double headerH = Math.Max(20.0, Math.Min(85.0, Math.Min(s.SheetWidth * 0.05, maxHByWidth)));
-                WriteText(sb, sx, sy + s.SheetWidth + headerH * 0.55, headerH, headerText, "TEXT", 0.0);
+                double maxHByWidth = (s.SheetLength * 0.88) / Math.Max(10.0, headerText.Length * 1.15);
+                double headerH = Math.Max(14.0, Math.Min(75.0, Math.Min(s.SheetWidth * 0.045, maxHByWidth)));
+                WriteText(sb, sx, sy + s.SheetWidth + headerH * 0.65, headerH, headerText, "TEXT", 0.0);
 
                 foreach (PlacedPart pp in s.PlacedParts)
                 {
@@ -149,11 +150,11 @@ namespace XepPhoi
         private static List<Point2D> ComputeSheetOrigins(NestingResult result)
         {
             List<Point2D> origins = new List<Point2D>(new Point2D[result.Sheets.Count]);
-            double rowGapY = 600.0;
-            double colGapX = 400.0;
-            double curX = 0;
-            double curY = 0;
-            double maxRowH = 0;
+            if (result.Sheets.Count == 0) return origins;
+
+            double rowGapY = 500.0;
+            double colGapX = 450.0;
+            List<List<int>> rows = new List<List<int>>();
             double prevThk = double.NaN;
             string prevMat = "";
 
@@ -161,19 +162,39 @@ namespace XepPhoi
             {
                 NestedSheet s = result.Sheets[i];
                 string curMat = (s.Material ?? "").Trim();
-                bool newRow = !double.IsNaN(prevThk) &&
-                    (Math.Abs(s.Thickness - prevThk) > 0.05 || !string.Equals(curMat, prevMat, StringComparison.OrdinalIgnoreCase));
+                bool newRow = rows.Count == 0 ||
+                    Math.Abs(s.Thickness - prevThk) > 0.05 ||
+                    !string.Equals(curMat, prevMat, StringComparison.OrdinalIgnoreCase);
                 if (newRow)
                 {
-                    curX = 0;
-                    curY -= (maxRowH + rowGapY);
-                    maxRowH = 0;
+                    rows.Add(new List<int>());
                 }
-                origins[i] = new Point2D(curX, curY);
-                curX += s.SheetLength + colGapX;
-                if (s.SheetWidth > maxRowH) maxRowH = s.SheetWidth;
+                rows[rows.Count - 1].Add(i);
                 prevThk = s.Thickness;
                 prevMat = curMat;
+            }
+
+            double rowBottomY = 0.0;
+            for (int r = 0; r < rows.Count; r++)
+            {
+                List<int> rowIndices = rows[r];
+                double rowMaxH = 0.0;
+                for (int k = 0; k < rowIndices.Count; k++)
+                {
+                    double sw = result.Sheets[rowIndices[k]].SheetWidth;
+                    if (sw > rowMaxH) rowMaxH = sw;
+                }
+                if (r > 0)
+                {
+                    rowBottomY -= (rowGapY + rowMaxH);
+                }
+                double curX = 0.0;
+                for (int k = 0; k < rowIndices.Count; k++)
+                {
+                    int idx = rowIndices[k];
+                    origins[idx] = new Point2D(curX, rowBottomY);
+                    curX += result.Sheets[idx].SheetLength + colGapX;
+                }
             }
             return origins;
         }
@@ -235,6 +256,49 @@ namespace XepPhoi
             if (!wrote && geom.OuterPolygon != null && geom.OuterPolygon.Count >= 3)
             {
                 WriteR12Polyline(sb, geom.OuterPolygon, true, ox, oy, "CHI_TIET");
+            }
+
+            // Export preserved marking / bend / loose lines onto dedicated MARKING layer
+            if (geom.MarkingPolylines != null)
+            {
+                foreach (Polyline2D pl in geom.MarkingPolylines)
+                {
+                    if (pl.Points == null || pl.Points.Count < 2) continue;
+                    WriteR12Polyline(sb, pl.Points, pl.IsClosed, ox, oy, "MARKING");
+                }
+            }
+            if (geom.MarkingLines != null)
+            {
+                foreach (Line2D l in geom.MarkingLines)
+                {
+                    WriteLine(sb, ox + l.Start.X, oy + l.Start.Y, ox + l.End.X, oy + l.End.Y, "MARKING");
+                }
+            }
+            if (geom.MarkingArcs != null)
+            {
+                foreach (Arc2D a in geom.MarkingArcs)
+                {
+                    WritePair(sb, 0, "ARC");
+                    WritePair(sb, 8, "MARKING");
+                    WritePair(sb, 10, F(ox + a.Center.X));
+                    WritePair(sb, 20, F(oy + a.Center.Y));
+                    WritePair(sb, 30, "0");
+                    WritePair(sb, 40, F(a.Radius));
+                    WritePair(sb, 50, F(a.StartAngleDeg));
+                    WritePair(sb, 51, F(a.EndAngleDeg));
+                }
+            }
+            if (geom.MarkingCircles != null)
+            {
+                foreach (Circle2D c in geom.MarkingCircles)
+                {
+                    WritePair(sb, 0, "CIRCLE");
+                    WritePair(sb, 8, "MARKING");
+                    WritePair(sb, 10, F(ox + c.Center.X));
+                    WritePair(sb, 20, F(oy + c.Center.Y));
+                    WritePair(sb, 30, "0");
+                    WritePair(sb, 40, F(c.Radius));
+                }
             }
         }
 

@@ -743,6 +743,34 @@ namespace XepPhoi
             {
                 string material = (grp.First().Material ?? "").Trim();
                 double thickness = Math.Round(grp.First().Thickness, 2);
+                string grpLabel = NestedSheet.FormatGroupLabel(material, thickness);
+
+                List<SheetSizeOption> groupAllowed = allowedSizes;
+                List<SheetSizeOption> customSizes;
+                if (settings.GroupSheetSizes != null &&
+                    settings.GroupSheetSizes.TryGetValue(grpLabel, out customSizes) &&
+                    customSizes != null && customSizes.Count > 0)
+                {
+                    List<SheetSizeOption> normCustom = new List<SheetSizeOption>();
+                    HashSet<string> seenC = new HashSet<string>();
+                    foreach (SheetSizeOption opt in customSizes)
+                    {
+                        if (opt == null || opt.Length < 100 || opt.Width < 100) continue;
+                        SheetSizeOption norm = new SheetSizeOption(opt.Length, opt.Width);
+                        string ck = string.Format("{0:0}x{1:0}", norm.Length, norm.Width);
+                        if (seenC.Add(ck)) normCustom.Add(norm);
+                    }
+                    if (normCustom.Count > 0)
+                    {
+                        groupAllowed = normCustom.OrderBy(s => s.Area).ToList();
+                    }
+                }
+
+                double grpMaxL = groupAllowed[groupAllowed.Count - 1].Length;
+                double grpMaxW = groupAllowed[groupAllowed.Count - 1].Width;
+                double grpUsableL = Math.Max(10, grpMaxL - 2.0 * margin);
+                double grpUsableW = Math.Max(10, grpMaxW - 2.0 * margin);
+
                 List<WorkItem> items = new List<WorkItem>();
 
                 foreach (PartItem p in grp)
@@ -763,7 +791,7 @@ namespace XepPhoi
                     double maxDim = baseGeom.Width;
                     double minDim = baseGeom.Height;
                     bool fits = false;
-                    foreach (SheetSizeOption sz in allowedSizes)
+                    foreach (SheetSizeOption sz in groupAllowed)
                     {
                         double ul = Math.Max(10, sz.Length - 2.0 * margin);
                         double uw = Math.Max(10, sz.Width - 2.0 * margin);
@@ -778,7 +806,7 @@ namespace XepPhoi
                     if (!fits)
                     {
                         result.Warnings.Add(string.Format("Chi tiết \"{0}\" (dày {1}mm, {2:0}×{3:0}) lớn hơn tất cả khổ phôi đã chọn (tối đa {4:0}×{5:0}).",
-                            p.Name, NestedSheet.FormatThickness(thickness), maxDim, minDim, usableL, usableW));
+                            p.Name, NestedSheet.FormatThickness(thickness), maxDim, minDim, grpUsableL, grpUsableW));
                     }
 
                     int totalQty = p.Quantity * setMult;
@@ -798,8 +826,12 @@ namespace XepPhoi
                     }
                 }
 
+                List<SheetSizeOption> initActive = FilterActiveSizesForRemaining(groupAllowed, items, margin);
+                double initUsableL = Math.Max(10, initActive[initActive.Count - 1].Length - 2.0 * margin);
+                double initUsableW = Math.Max(10, initActive[initActive.Count - 1].Width - 2.0 * margin);
+
                 // Pair tapered / non-rectangular parts head-to-tail (0° + 180°) when it saves >= 5%
-                List<WorkItem> remaining = TryCreateInterlockedPairs(items, kerf, usableL, usableW, pairCache)
+                List<WorkItem> remaining = TryCreateInterlockedPairs(items, kerf, initUsableL, initUsableW, pairCache)
                     .OrderByDescending(x => x.W * x.H)
                     .ThenByDescending(x => Math.Max(x.W, x.H))
                     .ToList();
@@ -809,9 +841,13 @@ namespace XepPhoi
                 while (remaining.Count > 0 && safety < 5000)
                 {
                     safety++;
-                    if (allowedSizes.Count == 1)
+                    List<SheetSizeOption> stepSizes = FilterActiveSizesForRemaining(groupAllowed, remaining, margin);
+                    double stepUsableL = Math.Max(10, stepSizes[stepSizes.Count - 1].Length - 2.0 * margin);
+                    double stepUsableW = Math.Max(10, stepSizes[stepSizes.Count - 1].Width - 2.0 * margin);
+
+                    if (stepSizes.Count == 1)
                     {
-                        SheetSizeOption only = allowedSizes[0];
+                        SheetSizeOption only = stepSizes[0];
                         NestedSheet bestSheet = PackSingleSheetBest(remaining, only.Length, only.Width, margin, kerf, material, thickness, sheetNum);
 
                         if (bestSheet == null || bestSheet.PlacedParts.Count == 0)
@@ -837,14 +873,14 @@ namespace XepPhoi
                             sheetNum++;
                             if (remaining.Count > 0)
                             {
-                                FillPocketsAndCutouts(bestSheet, remaining, kerf, margin, baseCellSize, candAngles, bitsetCache, usableL, usableW, pairCache);
+                                FillPocketsAndCutouts(bestSheet, remaining, kerf, margin, baseCellSize, candAngles, bitsetCache, stepUsableL, stepUsableW, pairCache);
                             }
                             result.Sheets.Add(bestSheet);
                         }
                     }
                     else
                     {
-                        // Multi-size optimization: try every allowed size and pick the best one
+                        // Multi-size optimization: try every active size and pick the best one
                         // 1. If any size finishes ALL remaining parts, choose the SMALLEST sheet area.
                         // 2. Otherwise choose the size with highest material utilization (placedArea / sheetArea).
                         NestedSheet bestFinishSheet = null;
@@ -856,7 +892,7 @@ namespace XepPhoi
                         double bestUtilRatio = -1.0;
                         double bestUtilPlacedArea = -1.0;
 
-                        foreach (SheetSizeOption sz in allowedSizes)
+                        foreach (SheetSizeOption sz in stepSizes)
                         {
                             NestedSheet trial = PackSingleSheetBest(remaining, sz.Length, sz.Width, margin, kerf, material, thickness, sheetNum);
                             if (trial == null || trial.PlacedParts.Count == 0) continue;
@@ -866,7 +902,7 @@ namespace XepPhoi
 
                             if (trialRem.Count > 0)
                             {
-                                FillPocketsAndCutouts(trial, trialRem, kerf, margin, baseCellSize, candAngles, bitsetCache, usableL, usableW, pairCache);
+                                FillPocketsAndCutouts(trial, trialRem, kerf, margin, baseCellSize, candAngles, bitsetCache, stepUsableL, stepUsableW, pairCache);
                             }
 
                             if (trialRem.Count == 0)
@@ -906,8 +942,8 @@ namespace XepPhoi
                         {
                             WorkItem forced = remaining[0];
                             remaining.RemoveAt(0);
-                            double fw = Math.Max(maxSheetL, Math.Ceiling(forced.W + 2.0 * margin));
-                            double fh = Math.Max(maxSheetW, Math.Ceiling(forced.H + 2.0 * margin));
+                            double fw = Math.Max(grpMaxL, Math.Ceiling(forced.W + 2.0 * margin));
+                            double fh = Math.Max(grpMaxW, Math.Ceiling(forced.H + 2.0 * margin));
                             NestedSheet ns = new NestedSheet();
                             ns.SheetNumber = sheetNum++;
                             ns.Material = material;
@@ -931,6 +967,55 @@ namespace XepPhoi
 
             result.RebuildCounts();
             return result;
+        }
+
+        private static List<SheetSizeOption> FilterActiveSizesForRemaining(
+            List<SheetSizeOption> groupAllowed, List<WorkItem> remaining, double margin)
+        {
+            if (groupAllowed == null || groupAllowed.Count <= 1 || remaining == null || remaining.Count == 0)
+            {
+                return groupAllowed;
+            }
+
+            List<SheetSizeOption> standardSizes = new List<SheetSizeOption>();
+            List<SheetSizeOption> oversizedSizes = new List<SheetSizeOption>();
+            foreach (SheetSizeOption sz in groupAllowed)
+            {
+                if (sz.Length <= 3000.1 && sz.Width <= 1500.1) standardSizes.Add(sz);
+                else oversizedSizes.Add(sz);
+            }
+
+            if (standardSizes.Count == 0 || oversizedSizes.Count == 0)
+            {
+                return groupAllowed;
+            }
+
+            bool needOversized = false;
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                WorkItem wi = remaining[i];
+                double pw = (wi.Geom0 != null) ? wi.Geom0.Width : wi.W;
+                double ph = (wi.Geom0 != null) ? wi.Geom0.Height : wi.H;
+
+                bool fitsStandard = false;
+                for (int s = 0; s < standardSizes.Count; s++)
+                {
+                    double ul = Math.Max(10, standardSizes[s].Length - 2.0 * margin);
+                    double uw = Math.Max(10, standardSizes[s].Width - 2.0 * margin);
+                    if ((pw <= ul + 0.01 && ph <= uw + 0.01) || (ph <= ul + 0.01 && pw <= uw + 0.01))
+                    {
+                        fitsStandard = true;
+                        break;
+                    }
+                }
+                if (!fitsStandard)
+                {
+                    needOversized = true;
+                    break;
+                }
+            }
+
+            return needOversized ? groupAllowed : standardSizes;
         }
 
         private static void FillPocketsAndCutouts(

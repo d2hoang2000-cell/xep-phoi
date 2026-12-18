@@ -36,12 +36,14 @@ namespace XepPhoi
         public Point2D Start { get; set; }
         public Point2D End { get; set; }
         public string Layer { get; set; }
+        public int ColorIndex { get; set; }
 
         public Line2D(Point2D start, Point2D end, string layer)
         {
             this.Start = start;
             this.End = end;
             this.Layer = layer ?? "0";
+            this.ColorIndex = 7;
         }
     }
 
@@ -52,6 +54,7 @@ namespace XepPhoi
         public double StartAngleDeg { get; set; }
         public double EndAngleDeg { get; set; }
         public string Layer { get; set; }
+        public int ColorIndex { get; set; }
 
         public Arc2D(Point2D center, double radius, double startAngleDeg, double endAngleDeg, string layer)
         {
@@ -60,6 +63,7 @@ namespace XepPhoi
             this.StartAngleDeg = startAngleDeg;
             this.EndAngleDeg = endAngleDeg;
             this.Layer = layer ?? "0";
+            this.ColorIndex = 7;
         }
 
         public List<Point2D> ToPoints(int minSegments)
@@ -88,12 +92,14 @@ namespace XepPhoi
         public Point2D Center { get; set; }
         public double Radius { get; set; }
         public string Layer { get; set; }
+        public int ColorIndex { get; set; }
 
         public Circle2D(Point2D center, double radius, string layer)
         {
             this.Center = center;
             this.Radius = radius;
             this.Layer = layer ?? "0";
+            this.ColorIndex = 7;
         }
 
         public List<Point2D> ToPoints(int segments)
@@ -113,12 +119,14 @@ namespace XepPhoi
         public List<Point2D> Points { get; set; }
         public bool IsClosed { get; set; }
         public string Layer { get; set; }
+        public int ColorIndex { get; set; }
 
         public Polyline2D(List<Point2D> points, bool isClosed, string layer)
         {
             this.Points = points ?? new List<Point2D>();
             this.IsClosed = isClosed;
             this.Layer = layer ?? "0";
+            this.ColorIndex = 7;
         }
     }
 
@@ -128,12 +136,17 @@ namespace XepPhoi
         public List<Arc2D> Arcs { get; set; }
         public List<Circle2D> Circles { get; set; }
         public List<Polyline2D> Polylines { get; set; }
+        public List<Line2D> MarkingLines { get; set; }
+        public List<Arc2D> MarkingArcs { get; set; }
+        public List<Circle2D> MarkingCircles { get; set; }
+        public List<Polyline2D> MarkingPolylines { get; set; }
         public List<Point2D> OuterPolygon { get; set; }
         public List<Circle2D> Holes { get; set; }
         public List<List<Point2D>> InnerCutouts { get; set; }
         public double Width { get; set; }
         public double Height { get; set; }
         public double NetAreaMm2 { get; set; }
+        public bool HasClosedContour { get; set; }
 
         public DxfGeometry()
         {
@@ -141,6 +154,10 @@ namespace XepPhoi
             this.Arcs = new List<Arc2D>();
             this.Circles = new List<Circle2D>();
             this.Polylines = new List<Polyline2D>();
+            this.MarkingLines = new List<Line2D>();
+            this.MarkingArcs = new List<Arc2D>();
+            this.MarkingCircles = new List<Circle2D>();
+            this.MarkingPolylines = new List<Polyline2D>();
             this.OuterPolygon = new List<Point2D>();
             this.Holes = new List<Circle2D>();
             this.InnerCutouts = new List<List<Point2D>>();
@@ -165,6 +182,34 @@ namespace XepPhoi
             {
                 copy.Polylines.Add(new Polyline2D(new List<Point2D>(p.Points), p.IsClosed, p.Layer));
             }
+            if (this.MarkingLines != null)
+            {
+                foreach (Line2D l in this.MarkingLines)
+                {
+                    copy.MarkingLines.Add(new Line2D(l.Start, l.End, l.Layer));
+                }
+            }
+            if (this.MarkingArcs != null)
+            {
+                foreach (Arc2D a in this.MarkingArcs)
+                {
+                    copy.MarkingArcs.Add(new Arc2D(a.Center, a.Radius, a.StartAngleDeg, a.EndAngleDeg, a.Layer));
+                }
+            }
+            if (this.MarkingCircles != null)
+            {
+                foreach (Circle2D c in this.MarkingCircles)
+                {
+                    copy.MarkingCircles.Add(new Circle2D(c.Center, c.Radius, c.Layer));
+                }
+            }
+            if (this.MarkingPolylines != null)
+            {
+                foreach (Polyline2D p in this.MarkingPolylines)
+                {
+                    copy.MarkingPolylines.Add(new Polyline2D(new List<Point2D>(p.Points), p.IsClosed, p.Layer));
+                }
+            }
             copy.OuterPolygon = new List<Point2D>(this.OuterPolygon);
             foreach (Circle2D h in this.Holes)
             {
@@ -180,6 +225,7 @@ namespace XepPhoi
             copy.Width = this.Width;
             copy.Height = this.Height;
             copy.NetAreaMm2 = this.NetAreaMm2;
+            copy.HasClosedContour = this.HasClosedContour;
             return copy;
         }
 
@@ -259,6 +305,38 @@ namespace XepPhoi
                     }
                 }
             }
+            if (this.MarkingLines != null)
+            {
+                foreach (Line2D l in this.MarkingLines)
+                {
+                    l.Start = new Point2D(l.Start.X + dx, l.Start.Y + dy);
+                    l.End = new Point2D(l.End.X + dx, l.End.Y + dy);
+                }
+            }
+            if (this.MarkingArcs != null)
+            {
+                foreach (Arc2D a in this.MarkingArcs)
+                {
+                    a.Center = new Point2D(a.Center.X + dx, a.Center.Y + dy);
+                }
+            }
+            if (this.MarkingCircles != null)
+            {
+                foreach (Circle2D c in this.MarkingCircles)
+                {
+                    c.Center = new Point2D(c.Center.X + dx, c.Center.Y + dy);
+                }
+            }
+            if (this.MarkingPolylines != null)
+            {
+                foreach (Polyline2D pl in this.MarkingPolylines)
+                {
+                    for (int i = 0; i < pl.Points.Count; i++)
+                    {
+                        pl.Points[i] = new Point2D(pl.Points[i].X + dx, pl.Points[i].Y + dy);
+                    }
+                }
+            }
 
             this.Width = Math.Max(0, maxX - minX);
             this.Height = Math.Max(0, maxY - minY);
@@ -307,8 +385,39 @@ namespace XepPhoi
                     res.InnerCutouts.Add(pts);
                 }
             }
+            if (this.MarkingLines != null)
+            {
+                foreach (Line2D l in this.MarkingLines)
+                {
+                    res.MarkingLines.Add(new Line2D(l.Start.Rotate(rad), l.End.Rotate(rad), l.Layer));
+                }
+            }
+            if (this.MarkingArcs != null)
+            {
+                foreach (Arc2D a in this.MarkingArcs)
+                {
+                    res.MarkingArcs.Add(new Arc2D(a.Center.Rotate(rad), a.Radius, a.StartAngleDeg + norm, a.EndAngleDeg + norm, a.Layer));
+                }
+            }
+            if (this.MarkingCircles != null)
+            {
+                foreach (Circle2D c in this.MarkingCircles)
+                {
+                    res.MarkingCircles.Add(new Circle2D(c.Center.Rotate(rad), c.Radius, c.Layer));
+                }
+            }
+            if (this.MarkingPolylines != null)
+            {
+                foreach (Polyline2D p in this.MarkingPolylines)
+                {
+                    List<Point2D> pts = new List<Point2D>(p.Points.Count);
+                    foreach (Point2D pt in p.Points) pts.Add(pt.Rotate(rad));
+                    res.MarkingPolylines.Add(new Polyline2D(pts, p.IsClosed, p.Layer));
+                }
+            }
 
             res.NetAreaMm2 = this.NetAreaMm2;
+            res.HasClosedContour = this.HasClosedContour;
             res.Normalize();
             return res;
         }
@@ -477,6 +586,7 @@ namespace XepPhoi
         public int SetMultiplier { get; set; }
         public int RotationStepDeg { get; set; }
         public List<SheetSizeOption> AllowedSheetSizes { get; set; }
+        public Dictionary<string, List<SheetSizeOption>> GroupSheetSizes { get; set; }
 
         public NestingSettings()
         {
@@ -487,6 +597,7 @@ namespace XepPhoi
             this.SetMultiplier = 1;
             this.RotationStepDeg = 15;
             this.AllowedSheetSizes = new List<SheetSizeOption>();
+            this.GroupSheetSizes = new Dictionary<string, List<SheetSizeOption>>(StringComparer.OrdinalIgnoreCase);
         }
     }
 

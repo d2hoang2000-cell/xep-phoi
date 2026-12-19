@@ -67,7 +67,7 @@ flowchart TD
 ![Bước 3: Kết quả xếp phôi và đếm số tấm](image/screenshot_1797564024.png)
 
 ### Tính năng nâng cao: Tách nhiều chi tiết từ 1 bản vẽ tổng & Copy/Paste trực tiếp từ CAD
-- Khi có 1 bản vẽ CAD chứa hàng chục/hàng trăm chi tiết phân theo nhiều khung vật liệu/độ dày (ví dụ `3 mm 5052`, `4 mm 5052`, `4 mm 5083`...), bạn có thể bấm **`Tách nhiều CT`** để nạp cả file, **hoặc quét chọn trực tiếp trong CADian / AutoCAD (`Ctrl + C`) rồi bấm `Ctrl + V` thẳng vào phần mềm**.
+- Khi có 1 bản vẽ CAD chứa hàng chục/hàng trăm chi tiết phân theo nhiều khung vật liệu/độ dày (ví dụ `3 mm 5052`, `4 mm 5052`, `4 mm 5083`...), bạn có thể bấm **`Tách nhiều CT`** để nạp cả file, **hoặc quét chọn trực tiếp trong CADian / AutoCAD (`Ctrl + C`) rồi bấm `Ctrl + V` thẳng vào phần mềm** (xuất trực tiếp từ phiên CAD đang mở chỉ ~1 giây, không cần cài thêm LISP và giữ nguyên kích thước 1:1 theo CAD).
 - Phần mềm tự động nối nét rời thành biên dạng kín (**không cần Join trước**), giữ lại đường chấn/marking, tự gộp đếm các chi tiết giống nhau (kể cả khi xoay góc khác nhau), nhận vật liệu/độ dày từ khung bao và phối hợp nhiều khổ phôi cho từng nhóm.
 
 ![Bản vẽ CAD tổng gồm nhiều nhóm vật liệu và chi tiết](image/screenshot_1797580664.png)
@@ -80,13 +80,13 @@ flowchart TD
 
 - **Nạp & tách chi tiết linh hoạt:**
   - Kéo thả trực tiếp hoặc chọn file **`.dxf`**, **`.dwg`**, **danh sách `.csv`**, hoặc **cả thư mục** chứa bản vẽ.
-  - **`Tách nhiều CT` & `Ctrl + C` / `Ctrl + V` từ CAD:** Copy trực tiếp vùng chi tiết từ CADian / AutoCAD dán thẳng vào phần mềm hoặc tách cả bản vẽ tổng; tự nối nét rời thành biên dạng kín (**không cần Join trước**), tự nhận khung nhóm (`3 mm 5052`, `4 mm 5052`...), tự lọc layer đang tắt/chữ khung tên và tự gộp đếm số lượng chi tiết trùng nhau.
-  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`), tự nhận diện **lỗ cắt bên trong** + **đường marking/chấn**, và **tự động quy đổi đơn vị hệ Inch / Feet / cm / m về `mm`** (`$INSUNITS`, `$LUNITS`, `$MEASUREMENT`).
+  - **`Tách nhiều CT` & `Ctrl + C` / `Ctrl + V` từ CAD:** Copy trực tiếp vùng chi tiết từ CADian / AutoCAD dán thẳng vào phần mềm (lấy trực tiếp từ phiên CAD đang mở chỉ ~1 giây, không cần cài thêm LISP, tự dự phòng nếu CAD đang dở lệnh) hoặc tách cả bản vẽ tổng; tự nối nét rời thành biên dạng kín (**không cần Join trước**), tự nhận khung nhóm (`3 mm 5052`, `4 mm 5052`...), tự lọc layer đang tắt/chữ khung tên và tự gộp đếm số lượng chi tiết trùng nhau.
+  - Hỗ trợ đọc biên dạng tự do (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`, `SPLINE`), tự nhận diện **lỗ cắt bên trong** + **đường marking/chấn**, và **giữ nguyên tỉ lệ `1:1` đúng số hiển thị trong CAD** (không bị nhảy tỉ lệ 25.4× giữa các máy khác template hệ inch/mm).
   - Nút **`+ Nhập tay`**: thêm nhanh chi tiết hình chữ nhật khi chưa có file CAD.
   - File `.dwg` được chuyển đổi tự động qua **CADian / AutoCAD / ZWCAD đang mở**, **CADian (`Icad.exe`)**, hoặc **ODA File Converter**.
 - **Chỉnh sửa bảng nhanh như Excel:**
   - Sửa trực tiếp `Tên chi tiết`, `Vật liệu`, `Dày (mm)`, `SL` (và `Dài`/`Rộng` cho chi tiết nhập tay).
-  - Bôi đen nhiều ô cùng cột (`Vật liệu`, `Dày (mm)`, `SL`) rồi gõ giá trị mới nhấn **Enter** để áp dụng hàng loạt; menu chuột phải hỗ trợ **`Đổi hệ Inch → mm (×25.4)` / `mm → Inch (÷25.4)`** cho các file không khai báo đơn vị.
+  - Bôi đen nhiều ô cùng cột (`Vật liệu`, `Dày (mm)`, `SL`) rồi gõ giá trị mới nhấn **Enter** để áp dụng hàng loạt; menu chuột phải hỗ trợ **`Đổi hệ Inch → mm (×25.4)`** (chỉ cho phép đổi 1 lần cho mỗi dòng để tránh nhân nhầm 2 lần) và **`mm → Inch (÷25.4)`** (trả lại dòng đã đổi), hỗ trợ **`Ctrl + Z`**.
   - Hỗ trợ **`Ctrl + C` / `Ctrl + V`** sao chép/dán giữa các ô và **`Ctrl + Z` / `Ctrl + Y`** hoàn tác/làm lại.
 - **Phân nhóm & Xem trước chi tiết:**
   - Tự động nhóm theo cấu trúc **`<Vật liệu> <Độ dày>mm`** (ví dụ `SS400 2mm`, `5052-H32 1.5mm`).
@@ -105,7 +105,7 @@ flowchart TD
 
 | Thao tác / Phím | Chức năng |
 | :--- | :--- |
-| **`Ctrl + V`** | Dán trực tiếp các chi tiết vừa copy (`Ctrl + C`) từ CADian / AutoCAD vào phần mềm |
+| **`Ctrl + V`** | Dán nhanh trực tiếp các chi tiết vừa copy (`Ctrl + C`) từ CADian / AutoCAD đang mở (không cần cài LISP) |
 | **Kéo chuột trái (Trái → Phải)** | Quét chọn khung **xanh dương** (chọn chi tiết nằm trọn trong khung) |
 | **Kéo chuột trái (Phải → Trái)** | Quét chọn khung **xanh lá nét đứt** (chọn cả chi tiết chạm khung) |
 | **Bấm chọn rồi kéo chuột trái** | Kéo di chuyển 1 chi tiết hoặc cả cụm đang chọn, **kéo chuyển sang tấm khác** (có hút dính; giữ **`Alt`** để kéo tự do) |
@@ -134,7 +134,7 @@ XEP PHOI/
 │   └── xep_phoi.ico            # Biểu tượng ứng dụng đa độ phân giải (16/32/48/256)
 ├── image/                      # Ảnh chụp màn hình hướng dẫn sử dụng
 ├── tests/
-│   └── TestRunner.cs           # Bộ 28 bài kiểm tra tự động
+│   └── TestRunner.cs           # Bộ 29 bài kiểm tra tự động
 ├── build.ps1                   # Script biên dịch ra XepPhoi.exe
 └── XepPhoi.exe                 # File chạy độc lập (portable)
 ```

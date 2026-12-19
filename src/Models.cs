@@ -590,6 +590,7 @@ namespace XepPhoi
         public int Quantity { get; set; }
         public string SourcePath { get; set; }
         public bool IsManual { get; set; }
+        public bool InchConverted { get; set; }
         public DxfGeometry Geometry { get; set; }
 
         public PartItem()

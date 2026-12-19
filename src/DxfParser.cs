@@ -45,6 +45,11 @@ namespace XepPhoi
 
         public static PartItem ParseFile(string filePath)
         {
+            return ParseFile(filePath, 1.0, false);
+        }
+
+        public static PartItem ParseFile(string filePath, double fallbackUnitScale, bool fallbackImperialHint)
+        {
             PartItem part = new PartItem();
             part.Selected = true;
             part.SourcePath = filePath;
@@ -56,7 +61,7 @@ namespace XepPhoi
             part.Quantity = 1;
 
             List<string> texts = new List<string>();
-            DxfGeometry geom = ParseGeometry(filePath, texts);
+            DxfGeometry geom = ParseGeometry(filePath, texts, fallbackUnitScale, fallbackImperialHint);
             part.Geometry = geom;
             part.Length = Math.Round(Math.Max(geom.Width, geom.Height), 1);
             part.Width = Math.Round(Math.Min(geom.Width, geom.Height), 1);
@@ -578,13 +583,18 @@ namespace XepPhoi
 
         public static List<PartItem> ParseMultiParts(string filePath, string fallbackPrefix, double defaultThickness, bool mergeDuplicates)
         {
+            return ParseMultiParts(filePath, fallbackPrefix, defaultThickness, mergeDuplicates, 1.0, false);
+        }
+
+        public static List<PartItem> ParseMultiParts(string filePath, string fallbackPrefix, double defaultThickness, bool mergeDuplicates, double fallbackUnitScale, bool fallbackImperialHint)
+        {
             List<PartItem> results = new List<PartItem>();
             DxfGeometry rawGeom = new DxfGeometry();
             List<string> rawTexts = new List<string>();
             List<TextEntity> posTexts = new List<TextEntity>();
             List<BlockInsertCandidate> topInserts = new List<BlockInsertCandidate>();
 
-            ParseRaw(filePath, rawGeom, rawTexts, posTexts, topInserts);
+            ParseRaw(filePath, rawGeom, rawTexts, posTexts, topInserts, fallbackUnitScale, fallbackImperialHint);
 
             string prefix = string.IsNullOrEmpty(fallbackPrefix) ? "CAD" : fallbackPrefix;
             string folderMat;
@@ -984,31 +994,8 @@ namespace XepPhoi
                 }
                 double cw = maxX - minX;
                 double ch = maxY - minY;
-                if (cw < 5.0 && ch < 5.0) continue;
+                if (cw < 0.05 && ch < 0.05) continue;
                 clusters.Add(new KeyValuePair<double[], List<int>>(new double[] { minX, minY, maxX, maxY }, indices));
-            }
-
-            if (mergeDuplicates && clusters.Count > 1)
-            {
-                bool hasLarge = false;
-                for (int i = 0; i < clusters.Count; i++)
-                {
-                    double[] cb = clusters[i].Key;
-                    if ((cb[2] - cb[0]) >= 30.0 || (cb[3] - cb[1]) >= 30.0) { hasLarge = true; break; }
-                }
-                if (hasLarge)
-                {
-                    List<KeyValuePair<double[], List<int>>> keptClusters = new List<KeyValuePair<double[], List<int>>>(clusters.Count);
-                    for (int i = 0; i < clusters.Count; i++)
-                    {
-                        double[] cb = clusters[i].Key;
-                        double cw = cb[2] - cb[0];
-                        double ch = cb[3] - cb[1];
-                        if ((cw < 12.0 && ch < 28.0) || (ch < 12.0 && cw < 28.0)) continue;
-                        keptClusters.Add(clusters[i]);
-                    }
-                    if (keptClusters.Count > 0) clusters = keptClusters;
-                }
             }
 
             // Also detect 4-line enclosing group frames after clustering
@@ -1137,6 +1124,29 @@ namespace XepPhoi
                         }
                     }
                 }
+            }
+
+            if (clusters.Count == 0) return results;
+
+            // Filter standalone tiny noise (<5x5mm, or <12x28mm exploded text when larger parts exist) AFTER inner holes/slots have merged into their host parts
+            {
+                bool hasLarge = false;
+                for (int i = 0; i < clusters.Count; i++)
+                {
+                    double[] cb = clusters[i].Key;
+                    if ((cb[2] - cb[0]) >= 30.0 || (cb[3] - cb[1]) >= 30.0) { hasLarge = true; break; }
+                }
+                List<KeyValuePair<double[], List<int>>> keptClusters = new List<KeyValuePair<double[], List<int>>>(clusters.Count);
+                for (int i = 0; i < clusters.Count; i++)
+                {
+                    double[] cb = clusters[i].Key;
+                    double cw = cb[2] - cb[0];
+                    double ch = cb[3] - cb[1];
+                    if (cw < 5.0 && ch < 5.0) continue;
+                    if (mergeDuplicates && hasLarge && ((cw < 12.0 && ch < 28.0) || (ch < 12.0 && cw < 28.0))) continue;
+                    keptClusters.Add(clusters[i]);
+                }
+                clusters = keptClusters;
             }
 
             if (clusters.Count == 0) return results;
@@ -1721,8 +1731,13 @@ namespace XepPhoi
 
         public static DxfGeometry ParseGeometry(string filePath, List<string> collectedTexts)
         {
+            return ParseGeometry(filePath, collectedTexts, 1.0, false);
+        }
+
+        public static DxfGeometry ParseGeometry(string filePath, List<string> collectedTexts, double fallbackUnitScale, bool fallbackImperialHint)
+        {
             DxfGeometry geom = new DxfGeometry();
-            ParseRaw(filePath, geom, collectedTexts, null);
+            ParseRaw(filePath, geom, collectedTexts, null, null, fallbackUnitScale, fallbackImperialHint);
             SeparateMarkingFromGeometry(geom);
             AnalyzeContoursAndArea(geom);
             return geom;
@@ -1730,10 +1745,10 @@ namespace XepPhoi
 
         private static void ParseRaw(string filePath, DxfGeometry geom, List<string> collectedTexts, List<TextEntity> posTexts)
         {
-            ParseRaw(filePath, geom, collectedTexts, posTexts, null);
+            ParseRaw(filePath, geom, collectedTexts, posTexts, null, 1.0, false);
         }
 
-        private static void ParseRaw(string filePath, DxfGeometry geom, List<string> collectedTexts, List<TextEntity> posTexts, List<BlockInsertCandidate> topLevelInserts)
+        private static void ParseRaw(string filePath, DxfGeometry geom, List<string> collectedTexts, List<TextEntity> posTexts, List<BlockInsertCandidate> topLevelInserts, double fallbackUnitScale, bool fallbackImperialHint)
         {
             string[] lines = File.ReadAllLines(filePath, Encoding.UTF8);
 
@@ -1796,6 +1811,12 @@ namespace XepPhoi
                     }
                 }
                 idx++;
+            }
+
+            if (Math.Abs(unitScale - 1.0) < 1e-6 && !imperialMeasurementHint)
+            {
+                if (fallbackUnitScale > 1.01) unitScale = fallbackUnitScale;
+                else if (fallbackImperialHint) imperialMeasurementHint = true;
             }
 
             if (Math.Abs(unitScale - 1.0) < 1e-6 && imperialMeasurementHint)
@@ -1925,9 +1946,6 @@ namespace XepPhoi
         private static double ParseHeaderUnitScale(List<DxfPair> pairs, int start, int end, out bool imperialMeasurementHint)
         {
             int insUnits = 0;
-            int lUnits = 0;
-            int measurement = 1;
-            bool hasMeasurement = false;
             for (int i = start; i < end; i++)
             {
                 if (pairs[i].Code == 9)
@@ -1937,24 +1955,16 @@ namespace XepPhoi
                     {
                         insUnits = ParseInt(pairs[i + 1].Value);
                     }
-                    else if (varName == "$LUNITS" && i + 1 < end && pairs[i + 1].Code == 70)
-                    {
-                        lUnits = ParseInt(pairs[i + 1].Value);
-                    }
-                    else if (varName == "$MEASUREMENT" && i + 1 < end && pairs[i + 1].Code == 70)
-                    {
-                        measurement = ParseInt(pairs[i + 1].Value);
-                        hasMeasurement = true;
-                    }
                 }
             }
-            imperialMeasurementHint = (insUnits <= 0 && hasMeasurement && measurement == 0);
-            if (insUnits == 1) return 25.4;
-            if (insUnits == 2) return 304.8;
+            // Giu nguyen 1:1 dung nhu so hien trong CAD. $INSUNITS/$MEASUREMENT chi phu thuoc template
+            // cua tung may (may dung template inch van ve so mm) nen KHONG tu nhan/chia ty le.
+            imperialMeasurementHint = false;
+            if (insUnits == 1) return 1.0;
+            if (insUnits == 2) return 1.0;
             if (insUnits == 4) return 1.0;
-            if (insUnits == 5) return 10.0;
-            if (insUnits == 6) return 1000.0;
-            if (insUnits <= 0 && (lUnits == 3 || lUnits == 4)) return 25.4;
+            if (insUnits == 5) return 1.0;
+            if (insUnits == 6) return 1.0;
             return 1.0;
         }
 

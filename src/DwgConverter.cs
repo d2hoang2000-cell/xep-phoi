@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -27,20 +27,120 @@ namespace XepPhoi
     {
         public static double ScaleFromCadUnitVars(int insUnits, int lUnits, int measurement, bool hasMeasurement, out bool imperialHint)
         {
-            imperialHint = (insUnits <= 0 && hasMeasurement && measurement == 0);
+            imperialHint = false; // luon 1:1 nhu so hien trong CAD (template moi may khac nhau)
+            return 1.0;
+        }
+
+        private static double UnusedUnitMap(int insUnits)
+        {
             if (insUnits == 1) return 25.4;
             if (insUnits == 2) return 304.8;
             if (insUnits == 4) return 1.0;
             if (insUnits == 5) return 10.0;
             if (insUnits == 6) return 1000.0;
-            if (insUnits <= 0 && (lUnits == 3 || lUnits == 4)) return 25.4;
             return 1.0;
+        }
+
+        /// <summary>
+        /// Ctrl+V nhanh: gui lenh vao CADian/AutoCAD dang mo de xuat cac net vua Ctrl+C (ssget "_P")
+        /// bang DXFOUT ngay trong phien CAD do (nhu lenh XP). Tra ve null neu khong duoc -> dung cach cu.
+        /// </summary>
+        public static string TryExportCopiedFromActiveCad(int timeoutMs)
+        {
+            string[] progIds = new string[] { "Icad.Application", "AutoCAD.Application", "ZWCAD.Application" };
+            foreach (string pid in progIds)
+            {
+                dynamic doc = null;
+                try
+                {
+                    object appObj = Marshal.GetActiveObject(pid);
+                    if (appObj == null) continue;
+                    dynamic app = appObj;
+                    doc = app.ActiveDocument;
+                }
+                catch { doc = null; }
+                if (doc == null) continue;
+
+                try
+                {
+                    int cmdActive = 0;
+                    try { cmdActive = Convert.ToInt32(doc.GetVariable("CMDACTIVE")); } catch { }
+                    if (cmdActive != 0) return null; // CAD dang ban lenh khac -> khong chen ngang
+
+                    string dir = Path.Combine(Path.GetTempPath(), "XepPhoi_Direct_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
+                    Directory.CreateDirectory(dir);
+                    string outDxf = Path.Combine(dir, "copied.dxf");
+                    string ssFlag = Path.Combine(dir, "ss.txt");
+                    string lspPath = Path.Combine(dir, "xp_clip.lsp");
+                    string o = outDxf.Replace("\\", "/");
+                    string s = ssFlag.Replace("\\", "/");
+
+                    StringBuilder lsp = new StringBuilder();
+                    lsp.AppendLine("(defun C:XPCLIPV ( / ss f)");
+                    lsp.AppendLine("  (setq ss (ssget \"_P\"))");
+                    lsp.AppendLine("  (if (not ss) (setq ss (ssget \"_I\")))");
+                    lsp.AppendLine("  (setq f (open \"" + s + "\" \"w\")) (write-line (if ss (itoa (sslength ss)) \"nil\") f) (close f)");
+                    lsp.AppendLine("  (if ss (progn (setvar \"FILEDIA\" 0) (command \"_.DXFOUT\" \"" + o + "\" \"_O\" ss \"\" \"16\") (setvar \"FILEDIA\" 1)))");
+                    lsp.AppendLine("  (princ))");
+                    File.WriteAllText(lspPath, lsp.ToString(), new UTF8Encoding(false));
+
+                    doc.SendCommand("(load \"" + lspPath.Replace("\\", "/") + "\")\n");
+                    doc.SendCommand("XPCLIPV\n");
+
+                    DateTime until = DateTime.Now.AddMilliseconds(Math.Max(3000, timeoutMs));
+                    long lastLen = -1;
+                    bool ok = false;
+                    while (DateTime.Now < until)
+                    {
+                        System.Threading.Thread.Sleep(100);
+                        if (File.Exists(ssFlag))
+                        {
+                            string sc = "";
+                            try { sc = File.ReadAllText(ssFlag).Trim(); } catch { }
+                            if (sc == "nil") break;
+                        }
+                        if (!File.Exists(outDxf)) continue;
+                        long len = 0;
+                        try { len = new FileInfo(outDxf).Length; } catch { }
+                        if (len > 0 && len == lastLen && EndsWithEof(outDxf)) { ok = true; break; }
+                        lastLen = len;
+                    }
+
+                    // Ket thuc phan lenh con cho trong CAD (DXFOUT cua CADian con doi them 1 cau hoi)
+                    try { doc.SendCommand("\u001b\u001b"); } catch { }
+                    System.Threading.Thread.Sleep(150);
+                    try { doc.SetVariable("FILEDIA", 1); } catch { }
+
+                    return ok ? outDxf : null;
+                }
+                catch { }
+                return null;
+            }
+            return null;
+        }
+
+        private static bool EndsWithEof(string path)
+        {
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    int n = (int)Math.Min(64, fs.Length);
+                    if (n <= 0) return false;
+                    fs.Seek(-n, SeekOrigin.End);
+                    byte[] buf = new byte[n];
+                    fs.Read(buf, 0, n);
+                    string tail = Encoding.ASCII.GetString(buf);
+                    return tail.Contains("EOF");
+                }
+            }
+            catch { return false; }
         }
 
         public static double GetActiveCadUnitScale(out bool imperialHint)
         {
             imperialHint = false;
-            string[] progIds = new string[] { "Icad.Application", "AutoCAD.Application", "ZWCAD.Application" };
+            string[] progIds = new string[] { "Icad.Application", "Icad.Application.14.0.x64", "CADian.Application", "IntelliCAD.Application", "AutoCAD.Application", "ZWCAD.Application" };
             foreach (string pid in progIds)
             {
                 try
@@ -165,7 +265,7 @@ namespace XepPhoi
 
         private static bool TryConvertViaCom(List<string> dwgFiles, string tempRoot, DwgConversionResult result)
         {
-            string[] progIds = new string[] { "Icad.Application", "AutoCAD.Application", "ZWCAD.Application" };
+            string[] progIds = new string[] { "Icad.Application", "Icad.Application.14.0.x64", "CADian.Application", "IntelliCAD.Application", "AutoCAD.Application", "ZWCAD.Application" };
             object appObj = null;
             foreach (string pid in progIds)
             {
@@ -237,49 +337,6 @@ namespace XepPhoi
         {
             try
             {
-                // Single-file fast path: open the DWG itself on the command line so its true HEADER ($INSUNITS, $MEASUREMENT, $LUNITS) is preserved 100%
-                if (dwgFiles.Count == 1 && File.Exists(dwgFiles[0]))
-                {
-                    string singleDwg = dwgFiles[0];
-                    string stagedSingle = Path.Combine(tempRoot, "in_single.dwg");
-                    File.Copy(singleDwg, stagedSingle, true);
-                    string outSingle = Path.Combine(tempRoot, "part_single.dxf");
-                    string lspSinglePath = Path.Combine(tempRoot, "convert_single.lsp");
-                    string scrSinglePath = Path.Combine(tempRoot, "run_single.scr");
-
-                    StringBuilder lsp1 = new StringBuilder();
-                    lsp1.AppendLine("(defun C:XP_CONV1 ( / )");
-                    lsp1.AppendLine("  (setvar \"FILEDIA\" 0)");
-                    lsp1.AppendLine("  (setvar \"CMDECHO\" 0)");
-                    lsp1.AppendLine("  (setvar \"EXPERT\" 5)");
-                    lsp1.AppendLine("  (vl-catch-all-apply '(lambda () (command \"_.DXFOUT\" \"" + outSingle.Replace("\\", "/") + "\" \"16\")))");
-                    lsp1.AppendLine("  (setvar \"FILEDIA\" 1)");
-                    lsp1.AppendLine("  (command \"_.QUIT\" \"_Y\")");
-                    lsp1.AppendLine("  (princ)");
-                    lsp1.AppendLine(")");
-                    File.WriteAllText(lspSinglePath, lsp1.ToString(), new UTF8Encoding(false));
-                    File.WriteAllText(scrSinglePath, "(load \"" + lspSinglePath.Replace("\\", "/") + "\")\r\nXP_CONV1\r\n", new UTF8Encoding(false));
-
-                    ProcessStartInfo psi1 = new ProcessStartInfo();
-                    psi1.FileName = icadExe;
-                    psi1.Arguments = "/nologo \"" + stagedSingle + "\" /b \"" + scrSinglePath + "\"";
-                    psi1.UseShellExecute = true;
-                    psi1.WindowStyle = ProcessWindowStyle.Minimized;
-                    Process proc1 = Process.Start(psi1);
-                    if (proc1 != null)
-                    {
-                        if (!proc1.WaitForExit(30000))
-                        {
-                            try { proc1.Kill(); } catch { }
-                        }
-                    }
-                    if (File.Exists(outSingle))
-                    {
-                        result.DwgToDxfMap[singleDwg] = outSingle;
-                        return true;
-                    }
-                }
-
                 string lspPath = Path.Combine(tempRoot, "convert_batch.lsp");
                 string scrPath = Path.Combine(tempRoot, "run_convert.scr");
                 Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -289,6 +346,9 @@ namespace XepPhoi
                 lsp.AppendLine("  (setvar \"FILEDIA\" 0)");
                 lsp.AppendLine("  (setvar \"CMDECHO\" 0)");
                 lsp.AppendLine("  (setvar \"INSUNITS\" 0)");
+                // Chan CAD tu scale khi INSERT (may dung template inch co INSUNITSDEFTARGET=1 -> nho 25.4 lan)
+                lsp.AppendLine("  (vl-catch-all-apply 'setvar (list \"INSUNITSDEFSOURCE\" 0))");
+                lsp.AppendLine("  (vl-catch-all-apply 'setvar (list \"INSUNITSDEFTARGET\" 0))");
                 lsp.AppendLine("  (setvar \"EXPERT\" 5)");
 
                 int idx = 0;

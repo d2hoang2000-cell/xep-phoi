@@ -22,6 +22,7 @@ namespace XepPhoi
             public int Quantity;
             public string SourcePath;
             public bool IsManual;
+            public bool InchConverted;
             public DxfGeometry Geometry;
         }
 
@@ -751,37 +752,6 @@ namespace XepPhoi
             LoadMultiPartFile(filePath, append, false);
         }
 
-        private static void ApplyFallbackDwgUnitScale(PartItem p, double alreadyAppliedDxfScale, double hintScale, bool imperialHint)
-        {
-            if (p == null || Math.Abs(alreadyAppliedDxfScale - 1.0) > 1e-4) return;
-            double factor = 1.0;
-            if (hintScale > 1.01)
-            {
-                factor = hintScale;
-            }
-            else if (imperialHint)
-            {
-                double maxDim = Math.Max(p.Length, p.Width);
-                if (maxDim > 0.1 && maxDim <= 240.0) factor = 25.4;
-            }
-            if (Math.Abs(factor - 1.0) > 1e-4)
-            {
-                if (p.Geometry != null)
-                {
-                    DxfGeometry g2 = p.Geometry.Clone();
-                    g2.Scale(factor);
-                    p.Geometry = g2;
-                    p.Length = Math.Round(Math.Max(p.Geometry.Width, p.Geometry.Height), 1);
-                    p.Width = Math.Round(Math.Min(p.Geometry.Width, p.Geometry.Height), 1);
-                }
-                else
-                {
-                    p.Length = Math.Round(p.Length * factor, 1);
-                    p.Width = Math.Round(p.Width * factor, 1);
-                }
-            }
-        }
-
         private void LoadMultiPartFile(string filePath, bool append, bool fromCadClipboard)
         {
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return;
@@ -822,10 +792,10 @@ namespace XepPhoi
 
             try
             {
-                List<PartItem> extracted = DxfParser.ParseMultiParts(targetDxf, "CT", 0, true);
+                List<PartItem> extracted = DxfParser.ParseMultiParts(targetDxf, "CT", 0, true, dwgHintScale, dwgImpHint);
                 if (extracted.Count == 0)
                 {
-                    DxfGeometry diag = DxfParser.ParseGeometry(targetDxf, null);
+                    DxfGeometry diag = DxfParser.ParseGeometry(targetDxf, null, dwgHintScale, dwgImpHint);
                     int rawEnts = diag.Lines.Count + diag.Arcs.Count + diag.Circles.Count + diag.Polylines.Count +
                         diag.MarkingLines.Count + diag.MarkingArcs.Count + diag.MarkingCircles.Count + diag.MarkingPolylines.Count;
                     MessageBox.Show(
@@ -833,15 +803,6 @@ namespace XepPhoi
                             rawEnts, diag.Width, diag.Height),
                         "Tách nhiều chi tiết", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
-                }
-
-                if (dwgHintScale > 1.01 || dwgImpHint)
-                {
-                    double appliedScale = DxfParser.GetAppliedUnitScale(targetDxf);
-                    foreach (PartItem epPart in extracted)
-                    {
-                        ApplyFallbackDwgUnitScale(epPart, appliedScale, dwgHintScale, dwgImpHint);
-                    }
                 }
 
                 PushUndoState();
@@ -1018,16 +979,18 @@ namespace XepPhoi
 
                 try
                 {
-                    PartItem p = DxfParser.ParseFile(parseTarget);
+                    double hScale = 1.0;
+                    bool hImp = false;
                     if (conv != null && Path.GetExtension(fPath).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
                     {
                         double mappedScale;
                         if (conv.DwgUnitScaleMap.TryGetValue(fPath, out mappedScale))
                         {
-                            double applied = DxfParser.GetAppliedUnitScale(parseTarget);
-                            ApplyFallbackDwgUnitScale(p, applied, mappedScale > 1.01 ? mappedScale : 1.0, mappedScale < -1.0);
+                            if (mappedScale > 1.01) hScale = mappedScale;
+                            else if (mappedScale < -1.0) hImp = true;
                         }
                     }
+                    PartItem p = DxfParser.ParseFile(parseTarget, hScale, hImp);
                     p.SourcePath = fPath;
                     p.Name = names[i];
                     if (!string.IsNullOrEmpty(materials[i])) p.Material = materials[i];
@@ -1163,13 +1126,15 @@ namespace XepPhoi
                     {
                         try
                         {
-                            PartItem p = DxfParser.ParseFile(tmpDxf);
+                            double hScale = 1.0;
+                            bool hImp = false;
                             double mappedScale;
                             if (conv.DwgUnitScaleMap.TryGetValue(dwg, out mappedScale))
                             {
-                                double applied = DxfParser.GetAppliedUnitScale(tmpDxf);
-                                ApplyFallbackDwgUnitScale(p, applied, mappedScale > 1.01 ? mappedScale : 1.0, mappedScale < -1.0);
+                                if (mappedScale > 1.01) hScale = mappedScale;
+                                else if (mappedScale < -1.0) hImp = true;
                             }
+                            PartItem p = DxfParser.ParseFile(tmpDxf, hScale, hImp);
                             p.SourcePath = dwg;
                             p.Name = Path.GetFileNameWithoutExtension(dwg);
                             string parsedMat;
@@ -1320,9 +1285,26 @@ namespace XepPhoi
                 MessageBox.Show("Hãy bôi đen ít nhất 1 dòng trong bảng trước.", "Quy đổi đơn vị", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            PushUndoState();
+            bool toMm = factor > 1.0;
+            List<PartItem> todo = new List<PartItem>();
             foreach (PartItem p in targets)
             {
+                // Inch->mm chi ap dung 1 lan; mm->Inch chi de tra lai dong da doi
+                if (toMm && !p.InchConverted) todo.Add(p);
+                else if (!toMm && p.InchConverted) todo.Add(p);
+            }
+            if (todo.Count == 0)
+            {
+                MessageBox.Show(toMm
+                    ? "Các dòng đã chọn đã được đổi Inch → mm rồi (không nhân thêm lần nữa)."
+                    : "Các dòng đã chọn chưa từng đổi Inch → mm nên không cần đổi ngược.",
+                    "Quy đổi đơn vị", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            PushUndoState();
+            foreach (PartItem p in todo)
+            {
+                p.InchConverted = toMm;
                 if (p.Geometry != null)
                 {
                     DxfGeometry scaledGeom = p.Geometry.Clone();
@@ -1912,6 +1894,7 @@ namespace XepPhoi
                 if (data == null) return false;
 
                 string[] formats = data.GetFormats();
+                bool triedDirect = false;
                 if (formats != null)
                 {
                     foreach (string fmt in formats)
@@ -1922,6 +1905,27 @@ namespace XepPhoi
                             upper.Contains("CADIAN") || upper.Contains("ZWCAD") ||
                             upper.Contains("DWG") || upper.Contains("DXF"))
                         {
+                            // Nhanh: nho CAD dang mo xuat thang cac net vua Ctrl+C (nhu lenh XP)
+                            if (!triedDirect)
+                            {
+                                triedDirect = true;
+                                string directDxf = null;
+                                Cursor oldCur = this.Cursor;
+                                try
+                                {
+                                    this.Cursor = Cursors.WaitCursor;
+                                    directDxf = DwgConverter.TryExportCopiedFromActiveCad(10000);
+                                }
+                                catch { directDxf = null; }
+                                finally { this.Cursor = oldCur; }
+                                if (!string.IsNullOrEmpty(directDxf) && File.Exists(directDxf))
+                                {
+                                    LoadMultiPartFile(directDxf, this._parts.Count > 0, true);
+                                    return true;
+                                }
+                            }
+
+                            // Du phong: chuyen DWG trong clipboard bang CADian chay ngam
                             object raw = null;
                             try { raw = data.GetData(fmt); } catch { }
                             byte[] bytes = ExtractClipboardBytes(raw);
@@ -2205,6 +2209,7 @@ namespace XepPhoi
                 ps.Quantity = p.Quantity;
                 ps.SourcePath = p.SourcePath;
                 ps.IsManual = p.IsManual;
+                ps.InchConverted = p.InchConverted;
                 ps.Geometry = p.Geometry;
                 snap.Parts.Add(ps);
             }
@@ -2263,6 +2268,7 @@ namespace XepPhoi
                 p.Quantity = ps.Quantity;
                 p.SourcePath = ps.SourcePath;
                 p.IsManual = ps.IsManual;
+                p.InchConverted = ps.InchConverted;
                 p.Geometry = ps.Geometry;
                 this._parts.Add(p);
             }

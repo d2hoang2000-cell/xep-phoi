@@ -698,38 +698,38 @@ namespace XepPhoi
             string inchDxfPath = Path.Combine(Path.GetTempPath(), "inch_units_test.dxf");
             WriteInchUnitsTestDxf(inchDxfPath);
             PartItem inchSingle = DxfParser.ParseFile(inchDxfPath);
-            Assert(Math.Abs(inchSingle.Length - 2052.4) < 0.2 && Math.Abs(inchSingle.Width - 490.2) < 0.2,
-                "Expected 2052.4x490.2 mm from inch DXF, got " + inchSingle.Length + "x" + inchSingle.Width);
+            Assert(inchSingle.Length < 100 && inchSingle.Width < 30,
+                "$INSUNITS=1 must stay 1:1 like CAD display, got " + inchSingle.Length + "x" + inchSingle.Width);
             Assert(inchSingle.Geometry != null && inchSingle.Geometry.Holes.Count == 1 &&
-                   Math.Abs(inchSingle.Geometry.Holes[0].Radius - 12.7) < 0.1,
-                "Expected 12.7 mm hole radius from 0.5 inch circle");
+                   Math.Abs(inchSingle.Geometry.Holes[0].Radius - 0.5) < 0.05,
+                "Expected raw 0.5 hole radius");
             List<PartItem> inchMulti = DxfParser.ParseMultiParts(inchDxfPath, "CT", 3, false);
-            Assert(inchMulti.Count == 1 && Math.Abs(inchMulti[0].Length - 2052.4) < 0.2,
-                "Expected ParseMultiParts 2052.4 mm from inch DXF, got " + (inchMulti.Count > 0 ? inchMulti[0].Length : 0));
-            Console.WriteLine("PASS: Inch DXF ($INSUNITS=1) scaled x25.4 to mm cleanly (2052.4x490.2)");
+            Assert(inchMulti.Count == 1 && Math.Abs(inchMulti[0].Length - inchSingle.Length) < 0.2,
+                "Expected ParseMultiParts same raw size, got " + (inchMulti.Count > 0 ? inchMulti[0].Length : 0));
+            Console.WriteLine("PASS: $INSUNITS ignored -> 1:1 dung so trong CAD");
 
             // 27. R12 / unitless DXF with $MEASUREMENT=0 (no $INSUNITS): small inch geometry scales x25.4, large mm stays 1:1
             string measInchPath = Path.Combine(Path.GetTempPath(), "meas0_inch_test.dxf");
-            WriteMeasurementZeroTestDxf(measInchPath, 80.80315, 19.3);
+            WriteMeasurementZeroTestDxf(measInchPath, 220.0, 211.2);
             PartItem measInch = DxfParser.ParseFile(measInchPath);
-            Assert(Math.Abs(measInch.Length - 2052.4) < 0.2 && Math.Abs(measInch.Width - 490.2) < 0.2,
-                "Expected 2052.4x490.2 mm from $MEASUREMENT=0 inch R12 DXF, got " + measInch.Length + "x" + measInch.Width);
+            Assert(Math.Abs(measInch.Length - 220.0) < 0.2 && Math.Abs(measInch.Width - 211.2) < 0.2,
+                "Small mm part with $MEASUREMENT=0 must NOT be scaled x25.4, got " + measInch.Length + "x" + measInch.Width);
 
             string measMmPath = Path.Combine(Path.GetTempPath(), "meas0_mm_test.dxf");
             WriteMeasurementZeroTestDxf(measMmPath, 500.0, 300.0);
             PartItem measMm = DxfParser.ParseFile(measMmPath);
             Assert(Math.Abs(measMm.Length - 500.0) < 0.2 && Math.Abs(measMm.Width - 300.0) < 0.2,
                 "Expected 500x300 mm preserved (not over-scaled), got " + measMm.Length + "x" + measMm.Width);
-            Console.WriteLine("PASS: R12 $MEASUREMENT=0 inch scaled x25.4 (2052.4x490.2) while large mm preserved (500x300)");
+            Console.WriteLine("PASS: $MEASUREMENT=0 does not auto-scale (220x211.2 and 500x300 kept 1:1)");
 
             // 28. Single-circle & block-only $MEASUREMENT=0 inch scaling + GetAppliedUnitScale + Clone/Scale undo safety
             string circMeas0Path = Path.Combine(Path.GetTempPath(), "meas0_circle_test.dxf");
             WriteCircleMeasurementZeroTestDxf(circMeas0Path, 5.0); // R=5" -> D=10" = 254.0mm
             PartItem circMeas0 = DxfParser.ParseFile(circMeas0Path);
-            Assert(Math.Abs(circMeas0.Length - 254.0) < 0.2 && Math.Abs(circMeas0.Width - 254.0) < 0.2,
-                "Expected 254.0x254.0 mm from R=5\" circle with $MEASUREMENT=0, got " + circMeas0.Length + "x" + circMeas0.Width);
-            Assert(Math.Abs(DxfParser.GetAppliedUnitScale(circMeas0Path) - 25.4) < 0.01,
-                "Expected GetAppliedUnitScale == 25.4 for $MEASUREMENT=0 circle DXF");
+            Assert(Math.Abs(circMeas0.Length - 10.0) < 0.2 && Math.Abs(circMeas0.Width - 10.0) < 0.2,
+                "Expected 10x10 (no auto scale) from R=5 circle with $MEASUREMENT=0, got " + circMeas0.Length + "x" + circMeas0.Width);
+            Assert(Math.Abs(DxfParser.GetAppliedUnitScale(circMeas0Path) - 1.0) < 0.01,
+                "Expected GetAppliedUnitScale == 1.0 for $MEASUREMENT=0 circle DXF");
             Assert(Math.Abs(DxfParser.GetAppliedUnitScale(measMmPath) - 1.0) < 0.01,
                 "Expected GetAppliedUnitScale == 1.0 for large mm DXF");
 
@@ -738,7 +738,18 @@ namespace XepPhoi
             clonedScaled.Scale(25.4);
             Assert(Math.Abs(origSnapGeom.Width - 80.8) < 0.05 && Math.Abs(clonedScaled.Width - 2052.32) < 0.1,
                 "Clone+Scale must preserve original geometry for Ctrl+Z undo");
-            Console.WriteLine("PASS: Circle $MEASUREMENT=0 scaling (254mm), GetAppliedUnitScale guard & Clone+Scale undo safety");
+            Console.WriteLine("PASS: Circle $MEASUREMENT=0 kept 1:1, GetAppliedUnitScale guard & Clone+Scale undo safety");
+
+            // 29. Loose unjoined notched bracket sketch (4.0" x 2.5" < 5, 6 small R=0.12" holes, dashed fold line, INSUNITS=0 + fallbackUnitScale=25.4)
+            string looseSketchPath = Path.Combine(Path.GetTempPath(), "loose_inch_bracket_sketch.dxf");
+            WriteLooseInchBracketSketchDxf(looseSketchPath);
+            List<PartItem> sketchParts = DxfParser.ParseMultiParts(looseSketchPath, "CT", 2, true, 25.4, false);
+            Assert(sketchParts.Count == 1, "Expected 1 bracket part from loose inch sketch, got " + sketchParts.Count);
+            Assert(Math.Abs(sketchParts[0].Length - 101.6) < 0.3 && Math.Abs(sketchParts[0].Width - 63.5) < 0.3,
+                "Expected 101.6x63.5 mm from 4.0\"x2.5\" loose sketch, got " + sketchParts[0].Length + "x" + sketchParts[0].Width);
+            Assert(sketchParts[0].Geometry != null && sketchParts[0].Geometry.Holes.Count == 6,
+                "Expected all 6 small bolt holes preserved inside bracket, got " + (sketchParts[0].Geometry == null ? 0 : sketchParts[0].Geometry.Holes.Count));
+            Console.WriteLine("PASS: Loose unjoined inch bracket sketch (101.6x63.5 mm, 6 small holes, dashed fold line) parsed cleanly");
 
             Console.WriteLine("ALL TESTS PASSED");
             return 0;
@@ -836,17 +847,19 @@ namespace XepPhoi
 
         private static void AppendLine(StringBuilder sb, double x1, double y1, double x2, double y2)
         {
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
             sb.AppendLine("0\r\nLINE\r\n8\r\n0");
-            sb.AppendLine("10\r\n" + x1 + "\r\n20\r\n" + y1);
-            sb.AppendLine("11\r\n" + x2 + "\r\n21\r\n" + y2);
+            sb.AppendLine("10\r\n" + x1.ToString(inv) + "\r\n20\r\n" + y1.ToString(inv));
+            sb.AppendLine("11\r\n" + x2.ToString(inv) + "\r\n21\r\n" + y2.ToString(inv));
         }
 
         private static void AppendArc(StringBuilder sb, double cx, double cy, double r, double sa, double ea)
         {
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
             sb.AppendLine("0\r\nARC\r\n8\r\n0");
-            sb.AppendLine("10\r\n" + cx + "\r\n20\r\n" + cy);
-            sb.AppendLine("40\r\n" + r);
-            sb.AppendLine("50\r\n" + sa + "\r\n51\r\n" + ea);
+            sb.AppendLine("10\r\n" + cx.ToString(inv) + "\r\n20\r\n" + cy.ToString(inv));
+            sb.AppendLine("40\r\n" + r.ToString(inv));
+            sb.AppendLine("50\r\n" + sa.ToString(inv) + "\r\n51\r\n" + ea.ToString(inv));
         }
 
         private static void VerifyBoundsAndCount(NestingResult res, List<PartItem> parts)
@@ -1119,6 +1132,39 @@ namespace XepPhoi
             sb.AppendLine("0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n$MEASUREMENT\r\n70\r\n0\r\n0\r\nENDSEC");
             sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
             sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n10\r\n20\r\n10\r\n40\r\n" + radiusInch.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteLooseInchBracketSketchDxf(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            // Simulate convert_batch.lsp output where $INSUNITS = 0
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n$INSUNITS\r\n70\r\n0\r\n0\r\nENDSEC");
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+            // 4.0" x 2.5" unjoined bracket with notched flap & dashed fold line across y=1.1
+            AppendLine(sb, 0.0, 1.1, 0.0, 2.5);
+            AppendLine(sb, 0.0, 2.5, 4.0, 2.5);
+            AppendLine(sb, 4.0, 2.5, 4.0, 1.1);
+            AppendLine(sb, 4.0, 1.1, 3.6, 1.1);
+            AppendLine(sb, 3.6, 1.1, 3.0, 0.0);
+            AppendLine(sb, 3.0, 0.0, 1.0, 0.0);
+            AppendLine(sb, 1.0, 0.0, 0.4, 1.1);
+            AppendLine(sb, 0.4, 1.1, 0.0, 1.1);
+            // 5 interior dashed fold segments along y=1.1
+            for (int d = 0; d < 5; d++)
+            {
+                double x0 = 0.6 + d * 0.55;
+                AppendLine(sb, x0, 1.1, x0 + 0.35, 1.1);
+            }
+            // 6 small bolt holes (R=0.12" -> D=0.24" = 6.1mm, smaller than 5.0 raw units AND smaller than 12mm!)
+            double[] hx = new double[] { 0.3, 3.7, 1.85, 2.15, 1.2, 2.8 };
+            double[] hy = new double[] { 1.9, 1.9, 0.7, 0.7, 0.25, 0.25 };
+            for (int h = 0; h < 6; h++)
+            {
+                sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n" + hx[h].ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                              "\r\n20\r\n" + hy[h].ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n40\r\n0.12");
+            }
             sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }

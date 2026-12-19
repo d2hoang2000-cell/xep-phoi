@@ -69,6 +69,7 @@ flowchart TD
 ### Tính năng nâng cao: Tách nhiều chi tiết từ 1 bản vẽ tổng & Copy/Paste trực tiếp từ CAD
 - Khi có 1 bản vẽ CAD chứa hàng chục/hàng trăm chi tiết phân theo nhiều khung vật liệu/độ dày (ví dụ `3 mm 5052`, `4 mm 5052`, `4 mm 5083`...), bạn có thể bấm **`Tách nhiều CT`** để nạp cả file, **hoặc quét chọn trực tiếp trong CADian / AutoCAD (`Ctrl + C`) rồi bấm `Ctrl + V` thẳng vào phần mềm** (xuất trực tiếp từ phiên CAD đang mở chỉ ~1 giây, không cần cài thêm LISP và giữ nguyên kích thước 1:1 theo CAD).
 - Phần mềm tự động nối nét rời thành biên dạng kín (**không cần Join trước**), giữ lại đường chấn/marking, tự gộp đếm các chi tiết giống nhau (kể cả khi xoay góc khác nhau), nhận vật liệu/độ dày từ khung bao và phối hợp nhiều khổ phôi cho từng nhóm.
+- **Tùy chọn lệnh `XP` ngay trên CAD (nạp 1 lần bằng `APPLOAD`):** đặt file `CAD_SendToXepPhoi.lsp` cùng thư mục với `XepPhoi.exe`, mở CADian / AutoCAD gõ `APPLOAD` → chọn `CAD_SendToXepPhoi.lsp` (thêm vào **Startup Suite** để tự nạp mỗi lần mở CAD). Sau đó chỉ cần quét chọn chi tiết trên bản vẽ rồi gõ **`XP`** là đẩy thẳng sang phần mềm. *(Lưu ý: dùng `Ctrl + C` → `Ctrl + V` thì **không cần** nạp file này.)*
 
 ![Bản vẽ CAD tổng gồm nhiều nhóm vật liệu và chi tiết](image/screenshot_1797580664.png)
 
@@ -136,6 +137,7 @@ XEP PHOI/
 ├── tests/
 │   └── TestRunner.cs           # Bộ 29 bài kiểm tra tự động
 ├── build.ps1                   # Script biên dịch ra XepPhoi.exe
+├── CAD_SendToXepPhoi.lsp       # (Tùy chọn) Lệnh XP trên CADian/AutoCAD (APPLOAD)
 └── XepPhoi.exe                 # File chạy độc lập (portable)
 ```
 

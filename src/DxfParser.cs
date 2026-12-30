@@ -27,6 +27,8 @@ namespace XepPhoi
             public string Text;
             public double X;
             public double Y;
+            public double Height;
+            public string Layer;
         }
 
         private class DxfBlock
@@ -100,6 +102,14 @@ namespace XepPhoi
         private class GroupFrameInfo
         {
             public double[] BBox;
+            public string Material;
+            public double Thickness;
+        }
+
+        private class RowHeaderInfo
+        {
+            public double X;
+            public double Y;
             public string Material;
             public double Thickness;
         }
@@ -380,6 +390,106 @@ namespace XepPhoi
             return false;
         }
 
+        private static List<double[]> CollectRectFrameBoxes(DxfGeometry rawGeom)
+        {
+            List<double[]> rectFrames = new List<double[]>();
+            if (rawGeom == null) return rectFrames;
+
+            List<Polyline2D> allPolys = new List<Polyline2D>();
+            if (rawGeom.Polylines != null) allPolys.AddRange(rawGeom.Polylines);
+            if (rawGeom.MarkingPolylines != null) allPolys.AddRange(rawGeom.MarkingPolylines);
+
+            foreach (Polyline2D pl in allPolys)
+            {
+                if (pl == null || pl.Points == null || pl.Points.Count < 4) continue;
+                if (!((pl.ColorIndex != 7 && pl.ColorIndex != 0) || IsNonCuttingLayer(pl.Layer))) continue;
+                double[] fb = PointsBBox(pl.Points);
+                if (IsAxisAlignedRectPolyline(pl, fb))
+                {
+                    rectFrames.Add(fb);
+                }
+            }
+            return rectFrames;
+        }
+
+        private static double[] FindEnclosingSinglePartFrame(double[] partBox, List<double[]> rectFrames, List<double[]> allPartBoxes)
+        {
+            if (partBox == null || rectFrames == null || rectFrames.Count == 0) return null;
+            double partArea = Math.Max(1.0, (partBox[2] - partBox[0]) * (partBox[3] - partBox[1]));
+            double[] bestFrame = null;
+            double bestArea = double.MaxValue;
+
+            foreach (double[] fb in rectFrames)
+            {
+                if (partBox[0] < fb[0] - 2.0 || partBox[1] < fb[1] - 2.0 ||
+                    partBox[2] > fb[2] + 2.0 || partBox[3] > fb[3] + 2.0)
+                {
+                    continue;
+                }
+                double fbArea = (fb[2] - fb[0]) * (fb[3] - fb[1]);
+                if (fbArea <= partArea * 1.05) continue;
+
+                bool containsOtherPart = false;
+                if (allPartBoxes != null)
+                {
+                    for (int i = 0; i < allPartBoxes.Count; i++)
+                    {
+                        double[] ob = allPartBoxes[i];
+                        if (Math.Abs(ob[0] - partBox[0]) < 0.01 && Math.Abs(ob[1] - partBox[1]) < 0.01 &&
+                            Math.Abs(ob[2] - partBox[2]) < 0.01 && Math.Abs(ob[3] - partBox[3]) < 0.01)
+                        {
+                            continue;
+                        }
+                        double ocx = (ob[0] + ob[2]) * 0.5;
+                        double ocy = (ob[1] + ob[3]) * 0.5;
+                        if (ocx >= fb[0] && ocx <= fb[2] && ocy >= fb[1] && ocy <= fb[3])
+                        {
+                            containsOtherPart = true;
+                            break;
+                        }
+                    }
+                }
+                if (containsOtherPart) continue;
+
+                if (fbArea < bestArea)
+                {
+                    bestArea = fbArea;
+                    bestFrame = fb;
+                }
+            }
+            return bestFrame;
+        }
+
+        private static RowHeaderInfo FindNearestRowHeader(double[] refBox, List<RowHeaderInfo> headers)
+        {
+            if (refBox == null || headers == null || headers.Count == 0) return null;
+            double midY = (refBox[1] + refBox[3]) * 0.5;
+
+            RowHeaderInfo bestLeft = null;
+            double bestLeftDist = double.MaxValue;
+            RowHeaderInfo bestAny = null;
+            double bestAnyDist = double.MaxValue;
+
+            foreach (RowHeaderInfo h in headers)
+            {
+                double dy = Math.Abs(h.Y - midY);
+                if (h.X <= refBox[0] + 50.0)
+                {
+                    if (dy < bestLeftDist)
+                    {
+                        bestLeftDist = dy;
+                        bestLeft = h;
+                    }
+                }
+                if (dy < bestAnyDist)
+                {
+                    bestAnyDist = dy;
+                    bestAny = h;
+                }
+            }
+            return (bestLeft != null) ? bestLeft : bestAny;
+        }
+
         private static int GetPrimitiveColor(object prim)
         {
             if (prim is Line2D) return ((Line2D)prim).ColorIndex;
@@ -652,6 +762,7 @@ namespace XepPhoi
                 {
                     string globalMat = "";
                     double globalThk = 0;
+                    List<RowHeaderInfo> rowHeaders = new List<RowHeaderInfo>();
                     List<TextEntity> blkTexts = new List<TextEntity>(posTexts.Count);
                     foreach (TextEntity te in posTexts)
                     {
@@ -676,6 +787,12 @@ namespace XepPhoi
                                 isHdr = true;
                                 if (string.IsNullOrEmpty(globalMat) && !string.IsNullOrEmpty(gm)) globalMat = gm;
                                 if (globalThk <= 0 && gt > 0) globalThk = gt;
+                                RowHeaderInfo rh = new RowHeaderInfo();
+                                rh.X = te.X;
+                                rh.Y = te.Y;
+                                rh.Material = gm;
+                                rh.Thickness = gt;
+                                rowHeaders.Add(rh);
                                 foreach (GroupFrameInfo gfi in blkFrames)
                                 {
                                     double[] fb = gfi.BBox;
@@ -696,10 +813,15 @@ namespace XepPhoi
                         .ThenBy(b => b.WorldBBox[0])
                         .ToList();
 
+                    List<double[]> rectFrames = CollectRectFrameBoxes(rawGeom);
+                    List<double[]> allBlkBoxes = new List<double[]>(partBlocks.Count);
+                    foreach (BlockInsertCandidate bc in partBlocks) allBlkBoxes.Add(bc.WorldBBox);
+
                     List<bool> blkExplicit = new List<bool>(partBlocks.Count);
                     int blkIdx = 1;
                     foreach (BlockInsertCandidate bc in partBlocks)
                     {
+                        double[] partFrame = FindEnclosingSinglePartFrame(bc.WorldBBox, rectFrames, allBlkBoxes);
                         PartItem part = new PartItem();
                         part.Selected = true;
                         part.SourcePath = filePath;
@@ -707,8 +829,8 @@ namespace XepPhoi
                         part.Geometry = bc.Geometry;
                         part.Length = Math.Round(Math.Max(bc.Geometry.Width, bc.Geometry.Height), 1);
                         part.Width = Math.Round(Math.Min(bc.Geometry.Width, bc.Geometry.Height), 1);
-                        part.Material = !string.IsNullOrEmpty(folderMat) ? folderMat : globalMat;
-                        part.Thickness = (fileThk > 0) ? fileThk : (globalThk > 0 ? globalThk : Math.Max(0, defaultThickness));
+                        part.Material = !string.IsNullOrEmpty(folderMat) ? folderMat : "";
+                        part.Thickness = (fileThk > 0) ? fileThk : 0;
                         part.Quantity = 1;
 
                         double pcx = (bc.WorldBBox[0] + bc.WorldBBox[2]) * 0.5;
@@ -723,11 +845,24 @@ namespace XepPhoi
                             }
                         }
 
+                        if ((string.IsNullOrEmpty(part.Material) || part.Thickness <= 0) && rowHeaders.Count > 0)
+                        {
+                            RowHeaderInfo rh = FindNearestRowHeader(partFrame ?? bc.WorldBBox, rowHeaders);
+                            if (rh != null)
+                            {
+                                if (string.IsNullOrEmpty(part.Material) && !string.IsNullOrEmpty(rh.Material)) part.Material = rh.Material;
+                                if (part.Thickness <= 0 && rh.Thickness > 0) part.Thickness = rh.Thickness;
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(part.Material) && !string.IsNullOrEmpty(globalMat)) part.Material = globalMat;
+                        if (part.Thickness <= 0) part.Thickness = (globalThk > 0) ? globalThk : Math.Max(0, defaultThickness);
+
                         string detName;
                         int detQty;
                         double detThk;
                         bool isExp = false;
-                        if (TryFindClusterLabel(bc.WorldBBox, blkTexts, out detName, out detQty, out detThk))
+                        if (TryFindClusterLabel(bc.WorldBBox, partFrame, blkTexts, out detName, out detQty, out detThk))
                         {
                             part.Name = detName;
                             isExp = true;
@@ -1055,17 +1190,30 @@ namespace XepPhoi
                 clusters = nonFrames;
             }
 
-            if (groupFrames.Count > 0)
+            List<RowHeaderInfo> looseRowHeaders = new List<RowHeaderInfo>();
             {
-                    // Extract Material / Thickness from header texts inside frames (and keep them out of part label matching)
-                    List<TextEntity> filtered = new List<TextEntity>(posTexts.Count);
-                    foreach (TextEntity te in posTexts)
+                // Extract Material / Thickness from header texts (groupFrames or rowHeaders) and keep them out of part label matching
+                List<TextEntity> filtered = new List<TextEntity>(posTexts.Count);
+                foreach (TextEntity te in posTexts)
+                {
+                    string cleaned = CleanMText(te.Text);
+                    string gm;
+                    double gt;
+                    bool usedAsHeader = false;
+                    if (!string.IsNullOrEmpty(cleaned) && TryParseGroupHeaderText(cleaned, out gm, out gt))
                     {
-                        string cleaned = CleanMText(te.Text);
-                        string gm;
-                        double gt;
-                        bool usedAsHeader = false;
-                        if (!string.IsNullOrEmpty(cleaned) && TryParseGroupHeaderText(cleaned, out gm, out gt))
+                        bool insideChild = false;
+                        foreach (KeyValuePair<double[], List<int>> cl in clusters)
+                        {
+                            double[] cb = cl.Key;
+                            if (te.X >= cb[0] && te.X <= cb[2] && te.Y >= cb[1] && te.Y <= cb[3])
+                            {
+                                insideChild = true;
+                                break;
+                            }
+                        }
+
+                        if (groupFrames.Count > 0)
                         {
                             foreach (GroupFrameInfo gfi in groupFrames)
                             {
@@ -1073,16 +1221,6 @@ namespace XepPhoi
                                 if (te.X >= fb[0] - 5.0 && te.X <= fb[2] + 5.0 &&
                                     te.Y >= fb[1] - 5.0 && te.Y <= fb[3] + 5.0)
                                 {
-                                    bool insideChild = false;
-                                    foreach (KeyValuePair<double[], List<int>> cl in clusters)
-                                    {
-                                        double[] cb = cl.Key;
-                                        if (te.X >= cb[0] && te.X <= cb[2] && te.Y >= cb[1] && te.Y <= cb[3])
-                                        {
-                                            insideChild = true;
-                                            break;
-                                        }
-                                    }
                                     if (!insideChild || te.Y >= fb[3] - (fb[3] - fb[1]) * 0.2)
                                     {
                                         if (string.IsNullOrEmpty(gfi.Material) && !string.IsNullOrEmpty(gm)) gfi.Material = gm;
@@ -1092,9 +1230,21 @@ namespace XepPhoi
                                 }
                             }
                         }
-                        if (!usedAsHeader) filtered.Add(te);
+
+                        if (!usedAsHeader && !insideChild)
+                        {
+                            RowHeaderInfo rh = new RowHeaderInfo();
+                            rh.X = te.X;
+                            rh.Y = te.Y;
+                            rh.Material = gm;
+                            rh.Thickness = gt;
+                            looseRowHeaders.Add(rh);
+                            usedAsHeader = true;
+                        }
                     }
-                    partTexts = filtered;
+                    if (!usedAsHeader) filtered.Add(te);
+                }
+                partTexts = filtered;
             }
 
             // Merge clusters that are actually inside another cluster's outer polygon (e.g., isolated holes or slots)
@@ -1157,6 +1307,10 @@ namespace XepPhoi
                 .ThenBy(c => c.Key[0])
                 .ToList();
 
+            List<double[]> looseRectFrames = CollectRectFrameBoxes(rawGeom);
+            List<double[]> allClusterBoxes = new List<double[]>(clusters.Count);
+            foreach (KeyValuePair<double[], List<int>> cl in clusters) allClusterBoxes.Add(cl.Key);
+
             List<bool> hasExplicitNames = new List<bool>();
             List<bool> partHasClosed = new List<bool>();
             List<bool> partInsideLabeledFrame = new List<bool>();
@@ -1183,6 +1337,8 @@ namespace XepPhoi
                     continue;
                 }
 
+                double[] partFrame = FindEnclosingSinglePartFrame(cl.Key, looseRectFrames, allClusterBoxes);
+
                 PartItem part = new PartItem();
                 part.Selected = true;
                 part.SourcePath = filePath;
@@ -1191,7 +1347,7 @@ namespace XepPhoi
                 part.Length = Math.Round(Math.Max(g.Width, g.Height), 1);
                 part.Width = Math.Round(Math.Min(g.Width, g.Height), 1);
                 part.Material = "";
-                part.Thickness = (fileThk > 0) ? fileThk : Math.Max(0, defaultThickness);
+                part.Thickness = (fileThk > 0) ? fileThk : 0;
                 part.Quantity = (clusters.Count == 1 && fileQty > 0) ? fileQty : 1;
 
                 // Apply enclosing group frame Material / Thickness if found
@@ -1232,12 +1388,23 @@ namespace XepPhoi
                     }
                 }
 
+                if ((string.IsNullOrEmpty(part.Material) || part.Thickness <= 0) && looseRowHeaders.Count > 0)
+                {
+                    RowHeaderInfo rh = FindNearestRowHeader(partFrame ?? cl.Key, looseRowHeaders);
+                    if (rh != null)
+                    {
+                        if (string.IsNullOrEmpty(part.Material) && !string.IsNullOrEmpty(rh.Material)) part.Material = rh.Material;
+                        if (part.Thickness <= 0 && rh.Thickness > 0) part.Thickness = rh.Thickness;
+                    }
+                }
+                if (part.Thickness <= 0) part.Thickness = Math.Max(0, defaultThickness);
+
                 // Try find closest nearby text label for this cluster
                 string detectedName;
                 int detectedQty;
                 double detectedThk;
                 bool explicitName = false;
-                if (TryFindClusterLabel(cl.Key, partTexts, out detectedName, out detectedQty, out detectedThk))
+                if (TryFindClusterLabel(cl.Key, partFrame, partTexts, out detectedName, out detectedQty, out detectedThk))
                 {
                     part.Name = detectedName;
                     explicitName = true;
@@ -1626,40 +1793,104 @@ namespace XepPhoi
         private static bool TryFindClusterLabel(double[] bbox, List<TextEntity> texts,
             out string partName, out int qty, out double thk)
         {
+            return TryFindClusterLabel(bbox, null, texts, out partName, out qty, out thk);
+        }
+
+        private static bool TryFindClusterLabel(double[] bbox, double[] frameBBox, List<TextEntity> texts,
+            out string partName, out int qty, out double thk)
+        {
             partName = "";
             qty = 0;
             thk = 0;
             if (texts == null || texts.Count == 0) return false;
 
-            double w = bbox[2] - bbox[0];
-            double h = bbox[3] - bbox[1];
-            double cx = (bbox[0] + bbox[2]) * 0.5;
-            double cy = (bbox[1] + bbox[3]) * 0.5;
-            double searchMargin = Math.Max(150.0, Math.Max(w, h) * 0.35);
-
-            double bestDist = double.MaxValue;
+            double bestScore = double.MaxValue;
             string bestRaw = "";
 
-            foreach (TextEntity te in texts)
+            // Pass 1: If part is enclosed by a dedicated single-part frame (e.g. DTC_FRAME_RED), match its top-left or inside label
+            if (frameBBox != null)
             {
-                string cleaned = CleanMText(te.Text);
-                if (string.IsNullOrWhiteSpace(cleaned)) continue;
-                // Skip pure numeric strings (dimensions)
-                double dummyNum;
-                if (double.TryParse(cleaned.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out dummyNum)) continue;
-
-                bool inExpanded =
-                    te.X >= bbox[0] - searchMargin && te.X <= bbox[2] + searchMargin &&
-                    te.Y >= bbox[1] - searchMargin && te.Y <= bbox[3] + searchMargin;
-                if (!inExpanded) continue;
-
-                double dx = te.X - cx;
-                double dy = te.Y - cy;
-                double dist = Math.Sqrt(dx * dx + dy * dy);
-                if (dist < bestDist)
+                double fcx = (frameBBox[0] + frameBBox[2]) * 0.5;
+                double fcy = (frameBBox[1] + frameBBox[3]) * 0.5;
+                foreach (TextEntity te in texts)
                 {
-                    bestDist = dist;
-                    bestRaw = cleaned;
+                    string cleaned = CleanMText(te.Text);
+                    if (string.IsNullOrWhiteSpace(cleaned)) continue;
+                    double dummyNum;
+                    if (double.TryParse(cleaned.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out dummyNum)) continue;
+                    string gm;
+                    double gt;
+                    if (TryParseGroupHeaderText(cleaned, out gm, out gt)) continue;
+
+                    bool aboveFrame =
+                        te.X >= frameBBox[0] - 30.0 && te.X <= frameBBox[2] + 30.0 &&
+                        te.Y >= frameBBox[3] - 25.0 && te.Y <= frameBBox[3] + 80.0;
+                    bool insideFrame =
+                        te.X >= frameBBox[0] - 5.0 && te.X <= frameBBox[2] + 5.0 &&
+                        te.Y >= frameBBox[1] - 5.0 && te.Y <= frameBBox[3] + 5.0;
+
+                    if (!aboveFrame && !insideFrame) continue;
+
+                    double score;
+                    if (aboveFrame)
+                    {
+                        double dx = te.X - frameBBox[0];
+                        double dy = te.Y - frameBBox[3];
+                        score = Math.Sqrt(dx * dx + dy * dy);
+                    }
+                    else
+                    {
+                        double dx = te.X - fcx;
+                        double dy = te.Y - fcy;
+                        score = Math.Sqrt(dx * dx + dy * dy) + 20.0;
+                    }
+
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestRaw = cleaned;
+                    }
+                }
+            }
+
+            // Pass 2: Fallback to bbox-edge + estimated text-width proximity (avoids wide strips stealing labels from rows below)
+            if (string.IsNullOrEmpty(bestRaw))
+            {
+                double w = bbox[2] - bbox[0];
+                double h = bbox[3] - bbox[1];
+                double marginX = Math.Max(150.0, Math.Min(300.0, w * 0.35));
+                double marginY = Math.Max(120.0, Math.Min(250.0, h * 0.5 + 80.0));
+
+                foreach (TextEntity te in texts)
+                {
+                    string cleaned = CleanMText(te.Text);
+                    if (string.IsNullOrWhiteSpace(cleaned)) continue;
+                    double dummyNum;
+                    if (double.TryParse(cleaned.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out dummyNum)) continue;
+                    string gm;
+                    double gt;
+                    if (TryParseGroupHeaderText(cleaned, out gm, out gt)) continue;
+
+                    double estTextW = cleaned.Length * ((te.Height > 1.0) ? te.Height * 0.7 : 18.0);
+                    if (te.X > bbox[2] + marginX || (te.X + estTextW) < bbox[0] - marginX) continue;
+                    if (te.Y < bbox[1] - marginY || te.Y > bbox[3] + marginY) continue;
+
+                    double dx = 0;
+                    if (te.X > bbox[2]) dx = te.X - bbox[2];
+                    else if (te.X + estTextW < bbox[0]) dx = bbox[0] - (te.X + estTextW);
+
+                    double dy = 0;
+                    if (te.Y > bbox[3]) dy = te.Y - bbox[3];
+                    else if (te.Y < bbox[1]) dy = bbox[1] - te.Y;
+
+                    double score = Math.Sqrt(dx * dx + dy * dy) + 0.05 * Math.Abs(te.X - bbox[0]);
+                    if (te.Y < bbox[1] - 5.0) score += 60.0;
+
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestRaw = cleaned;
+                    }
                 }
             }
 
@@ -2333,13 +2564,16 @@ namespace XepPhoi
                 }
                 else if (entType == "TEXT" || entType == "MTEXT")
                 {
-                    double textX = 0, textY = 0;
+                    string layer = "0";
+                    double textX = 0, textY = 0, textH = 0;
                     StringBuilder textBuf = new StringBuilder();
                     for (int k = entStart; k < entEnd; k++)
                     {
                         int c = pairs[k].Code;
-                        if (c == 10) textX = ParseDouble(pairs[k].Value);
+                        if (c == 8) layer = pairs[k].Value;
+                        else if (c == 10) textX = ParseDouble(pairs[k].Value);
                         else if (c == 20) textY = ParseDouble(pairs[k].Value);
+                        else if (c == 40) textH = ParseDouble(pairs[k].Value);
                         else if (c == 1 || c == 3)
                         {
                             string txt = pairs[k].Value;
@@ -2357,6 +2591,8 @@ namespace XepPhoi
                         te.Text = textBuf.ToString();
                         te.X = tp.X;
                         te.Y = tp.Y;
+                        te.Height = textH * Math.Abs(sy);
+                        te.Layer = layer ?? "";
                         posTexts.Add(te);
                     }
                 }

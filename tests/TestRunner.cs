@@ -751,6 +751,38 @@ namespace XepPhoi
                 "Expected all 6 small bolt holes preserved inside bracket, got " + (sketchParts[0].Geometry == null ? 0 : sketchParts[0].Geometry.Holes.Count));
             Console.WriteLine("PASS: Loose unjoined inch bracket sketch (101.6x63.5 mm, 6 small holes, dashed fold line) parsed cleanly");
 
+            // 30. TOTAL drawing (GopBanVe_CADian.lsp): wide strip above small parts in DTC_FRAME_RED boxes + per-row SS400 2 / SS400 3 headers
+            string totalRedPath = Path.Combine(Path.GetTempPath(), "total_red_frame_multi_row.dxf");
+            WriteTotalRedFrameMultiRowTestDxf(totalRedPath, true);
+            List<PartItem> totalRedParts = DxfParser.ParseMultiParts(totalRedPath, "CT", 0, true);
+            Assert(totalRedParts.Count == 3, "Expected 3 parts from TOTAL red-frame drawing, got " + totalRedParts.Count);
+            PartItem pStrip = totalRedParts.FirstOrDefault(p => p.Name == "ASP-P01-1800 x 40 x 2-01");
+            PartItem pSmall1 = totalRedParts.FirstOrDefault(p => p.Name == "ASP-GSMB-T01-01");
+            PartItem pSmall2 = totalRedParts.FirstOrDefault(p => p.Name == "SBSP-P04-02-03");
+            Assert(pStrip != null && pStrip.Quantity == 1 && pStrip.Material == "SS400" && Math.Abs(pStrip.Thickness - 2.0) < 0.05,
+                "Strip part mismatch in TOTAL red-frame test");
+            Assert(pSmall1 != null && pSmall1.Quantity == 2 && pSmall1.Material == "SS400" && Math.Abs(pSmall1.Thickness - 3.0) < 0.05,
+                "Small part 1 (64.8x30 in 450x120 red box) mismatch in TOTAL red-frame test");
+            Assert(pSmall2 != null && pSmall2.Quantity == 2 && pSmall2.Material == "SS400" && Math.Abs(pSmall2.Thickness - 3.0) < 0.05,
+                "Small part 2 (111.5x45.5 below strip) mismatch in TOTAL red-frame test");
+            Console.WriteLine("PASS: TOTAL drawing with DTC_FRAME_RED preserves exact names, _SL quantities, and row thicknesses");
+
+            // 31. Same multi-row layout WITHOUT DTC_FRAME_RED boxes (bbox-edge + text-width fallback)
+            string totalNoRedPath = Path.Combine(Path.GetTempPath(), "total_no_red_frame_multi_row.dxf");
+            WriteTotalRedFrameMultiRowTestDxf(totalNoRedPath, false);
+            List<PartItem> totalNoRedParts = DxfParser.ParseMultiParts(totalNoRedPath, "CT", 0, true);
+            Assert(totalNoRedParts.Count == 3, "Expected 3 parts from TOTAL no-frame drawing, got " + totalNoRedParts.Count);
+            PartItem npStrip = totalNoRedParts.FirstOrDefault(p => p.Name == "ASP-P01-1800 x 40 x 2-01");
+            PartItem npSmall1 = totalNoRedParts.FirstOrDefault(p => p.Name == "ASP-GSMB-T01-01");
+            PartItem npSmall2 = totalNoRedParts.FirstOrDefault(p => p.Name == "SBSP-P04-02-03");
+            Assert(npStrip != null && npStrip.Quantity == 1 && npStrip.Material == "SS400" && Math.Abs(npStrip.Thickness - 2.0) < 0.05,
+                "Strip part mismatch in TOTAL no-frame fallback test");
+            Assert(npSmall1 != null && npSmall1.Quantity == 2 && npSmall1.Material == "SS400" && Math.Abs(npSmall1.Thickness - 3.0) < 0.05,
+                "Small part 1 mismatch in TOTAL no-frame fallback test");
+            Assert(npSmall2 != null && npSmall2.Quantity == 2 && npSmall2.Material == "SS400" && Math.Abs(npSmall2.Thickness - 3.0) < 0.05,
+                "Small part 2 mismatch in TOTAL no-frame fallback test");
+            Console.WriteLine("PASS: TOTAL layout without red boxes preserves exact names, _SL quantities, and row thicknesses");
+
             Console.WriteLine("ALL TESTS PASSED");
             return 0;
         }
@@ -1165,6 +1197,61 @@ namespace XepPhoi
                 sb.AppendLine("0\r\nCIRCLE\r\n8\r\n0\r\n10\r\n" + hx[h].ToString(System.Globalization.CultureInfo.InvariantCulture) +
                               "\r\n20\r\n" + hy[h].ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n40\r\n0.12");
             }
+            sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static void WriteTotalRedFrameMultiRowTestDxf(string path, bool includeRedFrames)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nBLOCKS");
+
+            // Block 1: 1800 x 67 strip
+            sb.AppendLine("0\r\nBLOCK\r\n8\r\n0\r\n2\r\nDTC_1_1_ASP_P01\r\n70\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0");
+            AppendPoly(sb, new double[] { 0, 0, 1800, 0, 1800, 67, 0, 67 });
+            sb.AppendLine("0\r\nENDBLK\r\n8\r\n0");
+
+            // Block 2: 64.8 x 30 small part
+            sb.AppendLine("0\r\nBLOCK\r\n8\r\n0\r\n2\r\nDTC_1_2_ASP_GSMB\r\n70\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0");
+            AppendPoly(sb, new double[] { 0, 0, 64.8, 0, 64.8, 30, 0, 30 });
+            sb.AppendLine("0\r\nENDBLK\r\n8\r\n0");
+
+            // Block 3: 111.5 x 45.5 small part
+            sb.AppendLine("0\r\nBLOCK\r\n8\r\n0\r\n2\r\nDTC_1_3_SBSP_03\r\n70\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0");
+            AppendPoly(sb, new double[] { 0, 0, 111.5, 0, 111.5, 45.5, 0, 45.5 });
+            sb.AppendLine("0\r\nENDBLK\r\n8\r\n0");
+
+            sb.AppendLine("0\r\nENDSEC");
+            sb.AppendLine("0\r\nSECTION\r\n2\r\nENTITIES");
+
+            // Row 1 (Y = 300..437): Header "SS400 2" on left, 1800x67 strip at X=385..2185, Y=335..402
+            sb.AppendLine("0\r\nTEXT\r\n8\r\nDTC_GROUP_NAME\r\n62\r\n7\r\n10\r\n300\r\n20\r\n368\r\n40\r\n25\r\n1\r\nSS400 2");
+            sb.AppendLine("0\r\nINSERT\r\n8\r\n0\r\n2\r\nDTC_1_1_ASP_P01\r\n10\r\n385\r\n20\r\n335\r\n41\r\n1\r\n42\r\n1\r\n50\r\n0");
+            if (includeRedFrames)
+            {
+                sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\nDTC_FRAME_RED\r\n62\r\n1\r\n90\r\n4\r\n70\r\n1\r\n10\r\n350\r\n20\r\n300\r\n10\r\n2220\r\n20\r\n300\r\n10\r\n2220\r\n20\r\n437\r\n10\r\n350\r\n20\r\n437");
+            }
+            sb.AppendLine("0\r\nTEXT\r\n8\r\nDTC_PART_NAME\r\n62\r\n4\r\n10\r\n358\r\n20\r\n443\r\n40\r\n25\r\n1\r\nASP-P01-1800 x 40 x 2-01_SL1");
+
+            // Row 2 (Y = 20..140): Header "SS400 3" on left
+            sb.AppendLine("0\r\nTEXT\r\n8\r\nDTC_GROUP_NAME\r\n62\r\n7\r\n10\r\n300\r\n20\r\n80\r\n40\r\n25\r\n1\r\nSS400 3");
+
+            // Small part 1 (64.8x30) centered in 450x120 red box (X=350..800, Y=20..140) -> part at X=542.6..607.4
+            sb.AppendLine("0\r\nINSERT\r\n8\r\n0\r\n2\r\nDTC_1_2_ASP_GSMB\r\n10\r\n542.6\r\n20\r\n65\r\n41\r\n1\r\n42\r\n1\r\n50\r\n0");
+            if (includeRedFrames)
+            {
+                sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\nDTC_FRAME_RED\r\n62\r\n1\r\n90\r\n4\r\n70\r\n1\r\n10\r\n350\r\n20\r\n20\r\n10\r\n800\r\n20\r\n20\r\n10\r\n800\r\n20\r\n140\r\n10\r\n350\r\n20\r\n140");
+            }
+            sb.AppendLine("0\r\nTEXT\r\n8\r\nDTC_PART_NAME\r\n62\r\n4\r\n10\r\n358\r\n20\r\n146\r\n40\r\n25\r\n1\r\nASP-GSMB-T01-01_SL2");
+
+            // Small part 2 (111.5x45.5) centered in 430x120 red box (X=1100..1530, Y=20..140) directly below middle of Row 1 strip
+            sb.AppendLine("0\r\nINSERT\r\n8\r\n0\r\n2\r\nDTC_1_3_SBSP_03\r\n10\r\n1259.25\r\n20\r\n57.25\r\n41\r\n1\r\n42\r\n1\r\n50\r\n0");
+            if (includeRedFrames)
+            {
+                sb.AppendLine("0\r\nLWPOLYLINE\r\n8\r\nDTC_FRAME_RED\r\n62\r\n1\r\n90\r\n4\r\n70\r\n1\r\n10\r\n1100\r\n20\r\n20\r\n10\r\n1530\r\n20\r\n20\r\n10\r\n1530\r\n20\r\n140\r\n10\r\n1100\r\n20\r\n140");
+            }
+            sb.AppendLine("0\r\nTEXT\r\n8\r\nDTC_PART_NAME\r\n62\r\n4\r\n10\r\n1108\r\n20\r\n146\r\n40\r\n25\r\n1\r\nSBSP-P04-02-03_SL2");
+
             sb.AppendLine("0\r\nENDSEC\r\n0\r\nEOF");
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }
